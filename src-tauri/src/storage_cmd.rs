@@ -205,6 +205,12 @@ pub fn db_info(app: AppHandle, state: State<'_, AppState>) -> Result<DbInfo, Str
     })
 }
 
+// 路径单独编码以支持中文，文件内容通过二进制 IPC 直接写入。
+fn decode_export_path(encoded: &[u8]) -> Result<String, String> {
+    let bytes = STANDARD.decode(encoded).map_err(|_| "保存路径编码无效")?;
+    String::from_utf8(bytes).map_err(|_| "保存路径不是 UTF-8".into())
+}
+
 fn allowed_extension(path: &Path) -> bool {
     matches!(
         path.extension()
@@ -216,7 +222,15 @@ fn allowed_extension(path: &Path) -> bool {
 }
 
 #[tauri::command(async)]
-pub fn export_write_file(app: AppHandle, path: String, data_base64: String) -> Result<(), String> {
+pub fn export_write_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let encoded = request
+        .headers()
+        .get("x-zhiti-path")
+        .ok_or("未选择保存路径")?;
+    let path = decode_export_path(encoded.as_bytes())?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("无效的导出文件数据".into());
+    };
     let target = PathBuf::from(path.trim());
     if target.as_os_str().is_empty() {
         return Err("未选择保存路径".to_string());
@@ -241,9 +255,6 @@ pub fn export_write_file(app: AppHandle, path: String, data_base64: String) -> R
         }
     }
 
-    let bytes = STANDARD
-        .decode(data_base64.as_bytes())
-        .map_err(|e| format!("文件数据解码失败：{e}"))?;
     if bytes.len() as u64 > 2 * 1024 * 1024 * 1024 {
         return Err("导出文件超过 2 GB 限制".to_string());
     }
@@ -258,7 +269,7 @@ pub fn export_write_file(app: AppHandle, path: String, data_base64: String) -> R
             .unwrap_or("export"),
         uuid::Uuid::new_v4()
     ));
-    fs::write(&tmp, &bytes).map_err(|e| format!("写入文件失败：{e}"))?;
+    fs::write(&tmp, bytes).map_err(|e| format!("写入文件失败：{e}"))?;
     fs::rename(&tmp, &target).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("保存文件失败：{e}")
@@ -269,6 +280,16 @@ pub fn export_write_file(app: AppHandle, path: String, data_base64: String) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_export_path() {
+        let path = r"C:\tmp\数学 练习.pdf";
+        assert_eq!(
+            decode_export_path(STANDARD.encode(path).as_bytes()).unwrap(),
+            path
+        );
+        assert!(decode_export_path(b"??").is_err());
+    }
 
     #[test]
     fn only_allows_export_file_extensions() {

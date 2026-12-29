@@ -1,3 +1,4 @@
+import { arrayBufferToBase64 } from './base64'
 import { invoke } from '@tauri-apps/api/core'
 
 export interface StorageState {
@@ -59,6 +60,7 @@ export function openDataDir(): Promise<void> {
   return invoke<void>('storage_open_dir')
 }
 
-export function exportWriteFile(path: string, dataBase64: string): Promise<void> {
-  return invoke<void>('export_write_file', { path, dataBase64 })
+export async function exportWriteFile(path: string, blob: Blob): Promise<void> {
+  const encoded = arrayBufferToBase64(new TextEncoder().encode(path).buffer)
+  return invoke<void>('export_write_file', await blob.arrayBuffer(), { headers: { 'x-zhiti-path': encoded } })
 }

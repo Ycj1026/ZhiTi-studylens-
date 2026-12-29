@@ -26,8 +26,10 @@ export interface AiModel {
   contextWindow?: number
   /** 单次最大输出（token）；未知时省略。 */
   maxTokens?: number
-  /** 输入模态，至少一项；识别题目的模型必须含 `image`。 */
+  /** 输入模态，至少一项；自动推断可能不完整。 */
   input: AiModality[]
+  /** 未声明能力时仅按名称推断，不能据此拒绝图片请求。 */
+  inputSource?: 'manual' | 'provider' | 'inferred'
 }
 
 /**
@@ -74,6 +76,8 @@ export interface AiRoute {
   model: string
   /** 所选模型声明的输入模态，用于发请求前判断是否支持识图。 */
   input: AiModality[]
+  /** 未声明能力时仅按名称推断，不能据此拒绝图片请求。 */
+  inputSource?: 'manual' | 'provider' | 'inferred'
   /** 模型单次最大输出（token）；探测不到时省略，调用方按自己的上限发请求。 */
   maxTokens?: number
   apiKey: string

@@ -31,7 +31,7 @@ fn error(message: impl std::fmt::Display) -> String {
 // ---------- 工具清单 ----------
 
 pub fn list() -> Vec<Tool> {
-    vec![
+    let mut tools = vec![
         Tool {
             name: "library_stats",
             description: "查看知题题库概览：试卷数、题目数、知识点数。开始任何操作前先调用一次，确认知题已连接。",
@@ -207,7 +207,9 @@ pub fn list() -> Vec<Tool> {
                 "required": ["name"]
             }),
         },
-    ]
+    ];
+    tools.extend(super::export::tools());
+    tools
 }
 
 // ---------- 通用工具 ----------
@@ -1090,6 +1092,9 @@ pub fn call(app: &AppHandle, name: &str, args: &Value) -> Result<Value, String> 
         "paper_import" => import_paper(app, args),
         "paper_delete" => delete_paper(app, arg_i64(args, "paperId")?),
         "question_list" => list_questions(app, args),
+        "export_candidates" => with_conn(app, |conn| super::export::candidates(conn, args)),
+        "export_get_draft" => with_conn(app, |conn| super::export::get_draft(conn)),
+        "export_set_draft" => with_conn(app, |conn| super::export::set_draft(conn, args)),
         "question_get" => get_question(app, arg_i64(args, "questionId")?),
         "question_create" => create_question(app, args),
         "question_update" => update_question(app, args),
@@ -1109,7 +1114,8 @@ pub fn call(app: &AppHandle, name: &str, args: &Value) -> Result<Value, String> 
 fn is_mutating(name: &str) -> bool {
     matches!(
         name,
-        "paper_import"
+        "export_set_draft"
+            | "paper_import"
             | "paper_delete"
             | "question_create"
             | "question_update"

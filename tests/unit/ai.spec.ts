@@ -249,6 +249,67 @@ describe('chat 配置校验', () => {
   })
 })
 
+describe('模型图片能力', () => {
+  it('读取厂商声明，优先于模型 ID 猜测', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      res(200, {
+        data: [
+          { id: 'alias', architecture: { input_modalities: ['TEXT', 'IMAGE'] } },
+          { id: 'custom-vl', input_modalities: ['text'] },
+          { id: 'gateway', capabilities: { vision: true } },
+          { id: 'no-hints', output_modalities: ['image'] }
+        ]
+      }) as unknown as Response
+    )
+    const models = await discoverModels({ baseURL: route.baseURL })
+    expect(models.map((m) => [m.input, m.inputSource])).toEqual([
+      [['text', 'image'], 'provider'],
+      [['text'], 'provider'],
+      [['text', 'image'], 'provider'],
+      [['text'], 'inferred']
+    ])
+  })
+  it('修复旧版手填 ID，保留新版本显式关闭图片的决定', () => {
+    const settings = normalizeAiSettings({
+      providers: {
+        gw: {
+          models: [
+            { id: 'foo-vl', input: ['text'] },
+            { id: 'bar-vl', input: ['text'], inputSource: 'manual' },
+            { id: 'legacy', input: ['image'] }
+          ]
+        }
+      }
+    })
+    expect(normalizeAiSettings(settings).providers.gw.models.map((m) => m.input)).toEqual([
+      ['text', 'image'],
+      ['text'],
+      ['image']
+    ])
+  })
+  it('名称无法判断时仍提交图片，明确禁用时不发请求', async () => {
+    vi.mocked(fetch).mockResolvedValue(ok('收到') as unknown as Response)
+    await expect(chat({ ...route, inputSource: 'inferred' }, visionMessage)).resolves.toBe('收到')
+    for (const inputSource of ['manual', 'provider'] as const) {
+      await expect(chat({ ...route, inputSource }, visionMessage)).rejects.toMatchObject({ kind: 'model' })
+    }
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetch).mock.calls[0][1]?.body).toContain('image_url')
+  })
+  it.each([
+    'Invalid image_url',
+    'Image too large',
+    '模型不支持图片格式 webp',
+    'This model does not support image size'
+  ])('不将图片参数错误当成模型能力问题 %s', async (message) => {
+    vi.mocked(fetch).mockResolvedValue(res(400, { error: { message } }) as unknown as Response)
+    await expect(chat(visionRoute, visionMessage)).rejects.toMatchObject({
+      kind: 'server',
+      message: expect.stringContaining(message)
+    })
+  })
+})
+
 describe('chat 错误映射与重试', () => {
   it('401 映射为密钥错误', async () => {
     vi.mocked(fetch).mockResolvedValue(res(401, { error: { message: 'invalid key' } }) as unknown as Response)

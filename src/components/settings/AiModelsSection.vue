@@ -19,7 +19,10 @@ import type { AiCredentialState, AiProviderConfig } from '../../ai/types'
 const providers = computed(() => Object.values(state.settings.ai.providers))
 const options = computed(() => selectionOptions(state.settings.ai))
 const selected = computed(() => resolveSelection(state.settings.ai))
-const selectedLacksVision = computed(() => !!selected.value && !selected.value.model.input.includes('image'))
+const selectedLacksVision = computed(
+  () =>
+    !!selected.value && selected.value.model.inputSource !== 'inferred' && !selected.value.model.input.includes('image')
+)
 
 /** 第一个可用的识图模型：模型不支持图片时给出「一键改用」的去处。 */
 const visionAlternative = computed(() => {
@@ -143,7 +146,13 @@ async function confirmDelete(): Promise<void> {
             {{ option.providerName }} · {{ option.modelName }}{{ option.vision ? '（识图）' : '' }}
           </option>
         </select>
-        <div class="hint" style="margin-top: 4px">新任务使用；识别题目需带「识图」标记。</div>
+        <div class="hint" style="margin-top: 4px">
+          {{
+            selected?.model.inputSource === 'inferred' && !selected.model.input.includes('image')
+              ? '图片能力未知，仍可尝试识别。'
+              : '新任务使用当前模型，图片输入可在模型选项中调整。'
+          }}
+        </div>
       </div>
       <div class="field" style="width: 210px">
         <label class="label">温度 · {{ temperature.toFixed(2) }}</label>
@@ -162,7 +171,7 @@ async function confirmDelete(): Promise<void> {
 
     <div v-if="selectedLacksVision" class="vision-warning">
       <CircleAlert :size="14" />
-      <span>当前模型不支持图片，题目识别会失败。</span>
+      <span>当前模型未启用图片输入，可在模型选项中修改。</span>
       <button v-if="visionAlternative" class="btn btn-sm vision-switch" @click="useVisionModel">
         改用 {{ visionAlternative.model.id }}
       </button>

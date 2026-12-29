@@ -5,6 +5,7 @@ import {
   batchLayout,
   beginBatchLayout,
   paperOf,
+  questionById,
   questionIndexInPaper,
   recognizingIds,
   resetBatchLayout,
@@ -34,7 +35,7 @@ let pendingIds: number[] = []
 /** 启动批量识别；已有任务在跑时返回 false，避免重复启动 */
 export function startBatchRecognition(ids: number[], options: BatchRecognitionOptions): boolean {
   if (batchLayout.running) return false
-  const targets = ids.filter((id) => state.questions.some((q) => q.id === id))
+  const targets = ids.filter((id) => questionById.value.has(id))
   if (!targets.length) return false
   const runId = beginBatchLayout(targets.length)
   void runBatch(targets, options, runId)
@@ -43,7 +44,7 @@ export function startBatchRecognition(ids: number[], options: BatchRecognitionOp
 
 /** 单题后台识别（切题页创建题目后调用）：有任务在跑时排队，题库卡片显示「识别中」 */
 export function enqueueQuestionRecognition(id: number): boolean {
-  if (!state.questions.some((q) => q.id === id)) return false
+  if (!questionById.value.has(id)) return false
   if (batchLayout.running) {
     if (batchLayout.stopping) return false
     pendingIds.push(id)
@@ -61,7 +62,7 @@ export function requestStopBatchRecognition(): void {
 async function runBatch(ids: number[], options: BatchRecognitionOptions, runId: number): Promise<void> {
   let processed = 0
   const queue = [...ids]
-  const allIds = [...ids]
+  let cursor = 0
   try {
     // 排版识别依赖 KaTeX 等重库：任务真正启动时才加载，避免进入启动主包
     const [{ recognizeQuestionLayout }, { buildLayoutImage }] = await Promise.all([
@@ -74,12 +75,12 @@ async function runBatch(ids: number[], options: BatchRecognitionOptions, runId: 
       toast('请先在「设置」里添加服务商并填写密钥', 'warning', 5200)
       return
     }
-    while (queue.length) {
+    while (cursor < queue.length) {
       if (!isActive(runId)) return
       if (batchLayout.stopping) break
 
-      const id = queue.shift() as number
-      const question = state.questions.find((q) => q.id === id)
+      const id = queue[cursor++]
+      const question = questionById.value.get(id)
       if (!question) {
         // 任务开始后被删除的题目直接跳过
         batchLayout.failed.push(`题目 #${id}（已删除）`)
@@ -95,7 +96,7 @@ async function runBatch(ids: number[], options: BatchRecognitionOptions, runId: 
         const image = await buildLayoutImage(question)
         const result = await recognizeQuestionLayout(route, image)
         if (!isActive(runId)) return
-        if (!state.questions.some((q) => q.id === question.id)) {
+        if (!questionById.value.has(question.id)) {
           batchLayout.failed.push(`${label}（已删除）`)
           processed += 1
           batchLayout.done = processed
@@ -117,7 +118,7 @@ async function runBatch(ids: number[], options: BatchRecognitionOptions, runId: 
               state.knowledge.map((k) => k.name)
             )
             if (!isActive(runId)) return
-            if (state.questions.some((q) => q.id === question.id)) {
+            if (questionById.value.has(question.id)) {
               for (const name of names) await addKnowledgePoint(name, subject)
               knowledgeNames = names
             }
@@ -143,7 +144,7 @@ async function runBatch(ids: number[], options: BatchRecognitionOptions, runId: 
 
         // 写回前基于最新数据合并知识点，避免覆盖识别期间用户手动保存的编辑
         if (knowledgeNames) {
-          const latest = state.questions.find((q) => q.id === question.id)
+          const latest = questionById.value.get(question.id)
           if (latest) patch.knowledge = Array.from(new Set([...latest.knowledge, ...knowledgeNames]))
         }
         await updateQuestion(question.id, patch)
@@ -157,7 +158,6 @@ async function runBatch(ids: number[], options: BatchRecognitionOptions, runId: 
       // 任务运行期间新增的题目接在队尾
       if (pendingIds.length) {
         queue.push(...pendingIds)
-        allIds.push(...pendingIds)
         pendingIds = []
       }
     }
@@ -166,8 +166,8 @@ async function runBatch(ids: number[], options: BatchRecognitionOptions, runId: 
     const stopped = batchLayout.stopping
     const failed = batchLayout.failed.length
     const ok = processed - failed
-    const remain = allIds.filter((id) => {
-      const question = state.questions.find((item) => item.id === id)
+    const remain = queue.filter((id) => {
+      const question = questionById.value.get(id)
       return !!question && !question.has_content
     }).length
     const head = stopped ? `已停止一键识别：成功 ${ok} 道` : `一键识别完成：成功 ${ok} 道`

@@ -39,7 +39,7 @@ function prepare(route: AiRoute): PreparedRequest {
   return { baseURL, apiKey, model, api: route.api }
 }
 
-/** 请求里是否带图片；带了就必须确认模型声明了 image 输入。 */
+/** 请求里是否带图片；用于判断是否需要检查图片能力。 */
 function usesVision(messages: readonly ChatMessage[]): boolean {
   return messages.some(
     (message) => Array.isArray(message.content) && message.content.some((part) => part.type === 'image_url')
@@ -59,6 +59,15 @@ async function errorDetail(response: Response): Promise<string> {
   return text.trim()
 }
 
+function explicitlyRejectsImages(detail: string): boolean {
+  if (/format|size|resolution|mime|image[_ ]type|格式|大小|尺寸|分辨率/i.test(detail)) return false
+  return (
+    /model.{0,80}does(?:n't| not) support (?:image|vision|multimodal)/i.test(detail) ||
+    /(?:image inputs?|vision) (?:is |are )?not supported (?:by|for) (?:this |the )?model/i.test(detail) ||
+    /模型.{0,30}不支持(?:图片|图像|识图|视觉|多模态)/.test(detail)
+  )
+}
+
 function httpError(status: number, detail: string, withImage: boolean): AiError {
   const suffix = detail ? `：${detail.slice(0, 160)}` : ''
   if (status === 401 || status === 403) {
@@ -70,12 +79,13 @@ function httpError(status: number, detail: string, withImage: boolean): AiError 
   if (status === 404) {
     return new AiError('config', `接口或模型不存在（404），请检查接口地址与模型 ID${suffix}`, status)
   }
-  if (
-    withImage &&
-    (status === 400 || status === 415 || status === 422) &&
-    /image|vision|multimodal|图片|识图|视觉/i.test(detail)
-  ) {
-    return new AiError('model', `当前模型不支持图片（${status}），请更换识图模型${suffix}`, status)
+  if (withImage && [400, 415, 422].includes(status)) {
+    if (explicitlyRejectsImages(detail)) {
+      return new AiError('model', `当前模型不支持图片（${status}），请更换识图模型${suffix}`, status)
+    }
+    if (/image|图片|图像/i.test(detail)) {
+      return new AiError('server', `图片请求被拒绝（${status}），请检查图片格式、大小和接口要求${suffix}`, status)
+    }
   }
   if (status >= 500) {
     return new AiError('server', `AI 服务暂时不可用（${status}），请稍后再试${suffix}`, status)
@@ -102,15 +112,14 @@ function sleep(ms: number): Promise<void> {
 /**
  * 通用对话请求：content 支持纯文本或 OpenAI 多模态数组（文字 + 图片）。
  *
- * 发请求前会检查模型声明的输入模态：当前模型没声明 `image` 时直接给出可操作提示，
- * 而不是等服务商返回一个难懂的 400。
+ * 仅拦截明确禁用图片的配置，未知能力交给端点判断。
  */
 export async function chat(route: AiRoute, messages: ChatMessage[], options: ChatOptions = {}): Promise<string> {
   const { baseURL, apiKey, model, api } = prepare(route)
   const adapter = protocolOf(api)
   const withImage = usesVision(messages)
-  if (withImage && !route.input.includes('image')) {
-    throw new AiError('model', `模型「${model}」不支持图片，请更换识图模型。`)
+  if (withImage && route.inputSource !== 'inferred' && !route.input.includes('image')) {
+    throw new AiError('model', `模型「${model}」未启用图片输入，请检查模型选项或更换识图模型。`)
   }
   const timeoutMs = options.timeoutMs ?? 45000
   const body = JSON.stringify(
@@ -221,7 +230,7 @@ export async function fetchEndpointModels(draft: AiEndpointDraft): Promise<AiMod
  * 设置页「获取可用模型」：始终询问端点，列表以接口真实返回为准。
  *
  * 内置目录不再提供模型清单，探测结果直接采用接口返回的 id / 名称与容量；
- * 输入模态按模型 id 的保守启发式推断（见 endpoint.ts），保存后可在模型
+ * 优先读取接口声明的输入模态，缺失时按模型 id 推断（见 endpoint.ts），保存后可在模型
  * 「选项」里逐项修改。
  */
 export async function discoverModels(draft: AiEndpointDraft): Promise<AiModel[]> {

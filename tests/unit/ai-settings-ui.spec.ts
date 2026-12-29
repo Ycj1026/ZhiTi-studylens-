@@ -58,6 +58,18 @@ function mountEditor() {
 }
 
 describe('设置页模型区', () => {
+  it.each([
+    { id: 'alias', input: ['text'], inputSource: 'inferred', warn: false },
+    { id: 'custom-vl', input: ['text'], inputSource: 'inferred', warn: false },
+    { id: 'custom-vl', input: ['text'], inputSource: 'manual', warn: true },
+    { id: 'alias', input: ['text', 'image'], inputSource: 'provider', warn: false }
+  ])('设置页按实际声明判断是否显示图片警告 $id $inputSource', ({ warn, ...model }) => {
+    hoisted.state.settings = { ai: normalizeAiSettings({ providers: { gw: { models: [model] } } }) }
+    const w = mount(AiModelsSection)
+    expect(w.find('.vision-warning').exists()).toBe(warn)
+    w.unmount()
+  })
+
   it('默认不预置任何提供商与模型', () => {
     const wrapper = mountSection()
     expect(wrapper.text()).toContain('默认模型')
@@ -104,6 +116,28 @@ describe('设置页模型区', () => {
     await saveButton!.trigger('click')
     await flushPromises()
     expect(hoisted.saveAiProvider).toHaveBeenCalledTimes(1)
+    expect(hoisted.saveAiProvider.mock.calls[0][0]).toMatchObject({
+      models: [{ input: ['text', 'image'], inputSource: 'inferred' }]
+    })
+  })
+
+  it('手动关闭图片后编辑 ID 及保存不会重置选择', async () => {
+    const wrapper = mountEditor()
+    const id = wrapper.get('.model-id')
+    await id.setValue('model-vl')
+    await wrapper.get('[title="展开选项"]').trigger('click')
+    const image = wrapper.findAll('.modality-row input')[1]
+    expect((image.element as HTMLInputElement).checked).toBe(true)
+    await image.setValue(false)
+    await id.setValue('another-vl')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === '保存')!
+      .trigger('click')
+    await flushPromises()
+    expect(hoisted.saveAiProvider.mock.calls.at(-1)?.[0]).toMatchObject({
+      models: [{ id: 'another-vl', input: ['text'], inputSource: 'manual' }]
+    })
   })
 
   it('拖动模型行可调整顺序', async () => {

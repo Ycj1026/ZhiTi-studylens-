@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { FileText, Pencil, Plus, Scissors, Search, Trash2, X } from 'lucide-vue-next'
 import AppModal from '../components/AppModal.vue'
 import ImportDialog from '../components/papers/ImportDialog.vue'
-import { deletePaper, questionCountByPaper, state, ui, updatePaper } from '../store'
+import { deletePaper, knowledgeNames, questionCountByPaper, state, ui, updatePaper } from '../store'
 import { disposePaperSource } from '../utils/source'
 import { toast } from '../composables/toast'
 import { subjectName } from '../utils/label'
@@ -37,7 +37,7 @@ const papers = computed(() => {
 })
 
 const totalQuestions = computed(() => state.questions.length)
-const totalKnowledge = computed(() => new Set(state.questions.flatMap((question) => question.knowledge)).size)
+const totalKnowledge = computed(() => knowledgeNames.value.size)
 
 function questionCount(paperId: number): number {
   return questionCountByPaper.value.get(paperId) ?? 0

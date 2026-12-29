@@ -343,7 +343,7 @@ function extractJson(raw: string): unknown {
       }
     }
   }
-  throw new Error('识别结果不是有效 JSON，请重试或在「设置」中更换支持识图的模型')
+  throw new Error('识别结果不是有效 JSON，请重试或检查模型的输出格式和长度限制')
 }
 
 function pickBlocks(payload: unknown): unknown[] {

@@ -438,7 +438,14 @@ pub fn questions_clear(app: AppHandle, state: State<'_, AppState>) -> Result<(),
     {
         let mut guard = db::lock_mut(&state)?;
         let conn = db::connection_mut(&mut guard)?;
-        conn.execute("DELETE FROM questions", []).map_err(error)?;
+        let tx = conn.transaction().map_err(error)?;
+        tx.execute("DELETE FROM questions", []).map_err(error)?;
+        tx.execute(
+            "DELETE FROM settings WHERE key=?1",
+            [crate::mcp::export::KEY],
+        )
+        .map_err(error)?;
+        tx.commit().map_err(error)?;
     }
     media::schedule_gc(&app, &state);
     Ok(())
@@ -585,6 +592,11 @@ pub fn library_clear(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
         tx.execute("DELETE FROM questions", []).map_err(error)?;
         tx.execute("DELETE FROM papers", []).map_err(error)?;
         tx.execute("DELETE FROM knowledge", []).map_err(error)?;
+        tx.execute(
+            "DELETE FROM settings WHERE key=?1",
+            [crate::mcp::export::KEY],
+        )
+        .map_err(error)?;
         tx.commit().map_err(error)?;
         ids
     };

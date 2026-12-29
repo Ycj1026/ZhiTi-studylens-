@@ -17,7 +17,6 @@ import {
   X
 } from 'lucide-vue-next'
 import { exportQuestions, FORMAT_LABELS, type ExportFormat } from '../utils/exporters'
-import { blobToBase64 } from '../utils/base64'
 import { exportWriteFile } from '../utils/storage'
 import { save } from '@tauri-apps/plugin-dialog'
 import {
@@ -26,20 +25,25 @@ import {
   beginBatchLayout,
   ensureQuestion,
   paperOf,
+  questionById,
+  exportIdSet,
   questionIndexInPaper,
   resetBatchLayout,
   state,
   ui,
   updateQuestion
 } from '../store'
+import { firstMatches, orderedQuestions } from '../utils/questionList'
 import { questionTag } from '../utils/label'
 import { recognizeQuestionLayout } from '../utils/layout'
 import { buildLayoutImage } from '../utils/layoutImage'
 import { toast } from '../composables/toast'
+import AgentAssembly from './AgentAssembly.vue'
+import type { AgentDraft } from '../utils/agentDraft'
 import AppModal from '../components/AppModal.vue'
 import QuestionThumb from '../components/QuestionThumb.vue'
 import { useExportPreferences } from '../stores/preferences'
-import { difficultyLabel, type ExportOptions, type Question, type QuestionSummary } from '../types'
+import { difficultyLabel, type ExportOptions, type QuestionSummary } from '../types'
 
 const emit = defineEmits<{ close: [] }>()
 const preferences = useExportPreferences()
@@ -51,8 +55,20 @@ const format = computed({
 })
 const exporting = ref(false)
 const exportingLabel = ref('')
+const canCancel = ref(false)
+let cancelled = false
+function cancelExport() {
+  if (!canCancel.value) return
+  canCancel.value = false
+  cancelled = true
+  exportingLabel.value = '正在停止…'
+}
+onBeforeUnmount(cancelExport)
 const dragIndex = ref<number | null>(null)
-const showLibrary = ref(false)
+const panel = ref<'agent' | 'library' | null>(null)
+const showAgent = computed(() => panel.value === 'agent')
+const showLibrary = computed(() => panel.value === 'library')
+const preferencesReady = ref(false)
 const libraryKeyword = ref('')
 const preflightOpen = ref(false)
 const missingPreviewId = ref<number | null>(null)
@@ -101,7 +117,31 @@ onMounted(async () => {
   Object.assign(options, preferences.options)
   await nextTick()
   restoringPrefs = false
+  preferencesReady.value = true
 })
+
+function applyAgentDraft(draft: AgentDraft) {
+  if (
+    exporting.value ||
+    contentBusy.value ||
+    !preferencesReady.value ||
+    draft.questionIds.some((id) => !questionById.value.has(id))
+  )
+    return
+  ui.exportIds = [...draft.questionIds]
+  page.value = 1
+  dragIndex.value = null
+  titleEdited.value = true
+  subtitleEdited.value = true
+  options.title = draft.title
+  options.subtitle = draft.subtitle
+  options.fileName = ''
+  options.showAnswer = draft.showAnswer
+  options.showNumber = draft.showNumber
+  format.value = draft.format
+  panel.value = null
+  toast('已应用 Agent 草稿，可调整题序和版式后导出。', 'success')
+}
 
 onBeforeUnmount(() => preferences.flush())
 
@@ -112,23 +152,39 @@ const formats: { key: ExportFormat; label: string; desc: string; icon: typeof Fi
 
 const currentFormat = computed(() => formats.find((item) => item.key === format.value))
 
-const selectedQuestions = computed(() =>
-  ui.exportIds.map((id) => state.questions.find((q) => q.id === id)).filter((q): q is NonNullable<typeof q> => !!q)
-)
+const selectedQuestions = computed(() => orderedQuestions(ui.exportIds, questionById.value))
 
 const libraryQuestions = computed(() => {
   const kw = libraryKeyword.value.trim().toLowerCase()
-  return state.questions
-    .filter((q) => !ui.exportIds.includes(q.id))
-    .filter((q) => {
-      if (!kw) return true
-      return [q.text, q.knowledge.join(' '), paperOf(q)?.title ?? ''].join(' ').toLowerCase().includes(kw)
-    })
-    .slice(0, 80)
+  const selected = exportIdSet.value
+  return firstMatches(
+    state.questions,
+    80,
+    (q) =>
+      !selected.has(q.id) &&
+      (!kw || [q.text, q.knowledge.join(' '), paperOf(q)?.title ?? ''].join(' ').toLowerCase().includes(kw))
+  )
 })
 
 const missingQuestions = computed(() => selectedQuestions.value.filter((q) => !q.answer.trim()))
 const missingContentQuestions = computed(() => selectedQuestions.value.filter((q) => !q.has_content))
+// 保留全卷的序号和移动目标，只挂载当前页的卡片。
+const pageSize = 30
+const page = ref(1)
+const area = ref<HTMLElement>()
+const pageCount = computed(() => Math.max(1, Math.ceil(selectedQuestions.value.length / pageSize)))
+const start = computed(() => (page.value - 1) * pageSize)
+const pageRows = computed(() =>
+  selectedQuestions.value.slice(start.value, start.value + pageSize).map((q, i) => ({ q, index: start.value + i }))
+)
+watch(pageCount, (count) => {
+  page.value = Math.min(page.value, count)
+})
+watch(page, () => {
+  if (area.value) area.value.scrollTop = 0
+})
+const contentLimit = ref(pageSize)
+const answerLimit = ref(pageSize)
 const contentBusy = computed(() => contentBusyId.value != null || contentGeneratingAll.value)
 const totalQuestions = computed(() => state.questions.length)
 /** 排版使用宋体，缺失时提前提示，避免导出后才发现版式差异 */
@@ -187,7 +243,10 @@ function goToQuestion(question: QuestionSummary) {
 }
 
 function addQuestion(id: number) {
-  if (!ui.exportIds.includes(id)) ui.exportIds = [...ui.exportIds, id]
+  if (!exportIdSet.value.has(id)) {
+    ui.exportIds.push(id)
+    page.value = pageCount.value
+  }
 }
 
 function removeQuestion(id: number) {
@@ -210,6 +269,7 @@ function move(index: number, delta: number) {
   const [item] = list.splice(index, 1)
   list.splice(target, 0, item)
   ui.exportIds = list
+  page.value = Math.floor(target / pageSize) + 1
 }
 
 function onDragStart(index: number) {
@@ -241,39 +301,30 @@ async function doExport() {
 }
 
 async function runExport(list: QuestionSummary[]) {
+  if (exporting.value) return
   exporting.value = true
+  canCancel.value = true
+  cancelled = false
   exportingLabel.value = '正在准备题目…'
   try {
-    // 本地 IPC 可并行：4 路并发加载完整题目，按原顺序回填，保持导出顺序不变
-    const slots: (Question | undefined)[] = new Array(list.length)
-    let cursor = 0
-    let completed = 0
-    const prepareWorker = async (): Promise<void> => {
-      while (cursor < list.length) {
-        const index = cursor
-        cursor += 1
-        const question = await ensureQuestion(list[index].id)
-        if (question) slots[index] = JSON.parse(JSON.stringify(question)) as Question
-        completed += 1
-        exportingLabel.value = `正在准备题目 ${completed}/${list.length}…`
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(4, list.length) }, () => prepareWorker()))
-    const full = slots.filter((question): question is Question => !!question)
-    if (!full.length) {
-      toast('没有可导出的题目', 'warning')
-      return
-    }
+    const selectedFormat = format.value
+    const ids = list.map((q) => q.id)
     const finalOptions: ExportOptions = {
       ...options,
       title: options.title || '试卷',
       fileName: options.fileName || options.title || '试卷'
     }
-    await new Promise((resolve) => setTimeout(resolve, 60))
-    exportingLabel.value = '正在排版题目文档…'
-    const { blob, filename, warnings } = await exportQuestions(format.value, full, finalOptions, ({ done, total }) => {
-      exportingLabel.value = `正在排版第 ${Math.min(done + 1, total)}/${total} 题…`
-    })
+    const { blob, filename, warnings } = await exportQuestions(
+      selectedFormat,
+      { ids },
+      finalOptions,
+      ({ done, total }) => {
+        if (cancelled) throw new Error('已取消导出')
+        exportingLabel.value = `正在${selectedFormat === 'zip' ? '打包' : '排版'}第 ${Math.min(done + 1, total)}/${total} 题…`
+      }
+    )
+    if (cancelled) return
+    canCancel.value = false
     exportingLabel.value = '请选择保存位置…'
     const ext = filename.split('.').pop()?.toLowerCase() || 'pdf'
     const path = await save({
@@ -282,16 +333,17 @@ async function runExport(list: QuestionSummary[]) {
     })
     if (!path) return
     exportingLabel.value = '正在写入文件…'
-    await exportWriteFile(path, await blobToBase64(blob))
+    await exportWriteFile(path, blob)
     toast(`已导出到：${path}`, 'success', 5000)
     if (warnings.length) {
       const detail = warnings.slice(0, 2).join('；')
       toast(warnings.length > 2 ? `${detail} 等 ${warnings.length} 条提示` : detail, 'warning', 6200)
     }
   } catch (error) {
-    toast('导出失败：' + ((error as Error).message || '未知错误'), 'error', 5200)
+    if (!cancelled) toast('导出失败：' + (error instanceof Error ? error.message : String(error)), 'error', 5200)
   } finally {
     exporting.value = false
+    canCancel.value = false
     exportingLabel.value = ''
   }
 }
@@ -370,9 +422,9 @@ async function exportWithAvailableContent() {
 </script>
 
 <template>
-  <AppModal title="导出设置" :width="1080" :z-index="1060" @close="emit('close')">
+  <AppModal title="导出设置" :width="1080" :z-index="1060" @close="!exporting && emit('close')">
     <div class="export-dialog">
-      <div class="export-main">
+      <div class="export-main" :inert="exporting">
         <div class="export-toolbar">
           <span class="hint"
             >已选 <strong style="color: var(--text)">{{ selectedQuestions.length }}</strong> 道题</span
@@ -386,13 +438,33 @@ async function exportWithAvailableContent() {
           </button>
           <button v-if="ui.exportIds.length" class="btn btn-ghost btn-sm" @click="clearAll">清空</button>
           <div class="toolbar-spacer" />
-          <button class="btn btn-sm" :class="{ 'btn-primary': showLibrary }" @click="showLibrary = !showLibrary">
+          <button
+            class="btn btn-sm"
+            :class="{ 'btn-primary': showAgent }"
+            :aria-expanded="showAgent"
+            @click="panel = showAgent ? null : 'agent'"
+          >
+            <Sparkles :size="13" /> Agent 组卷
+          </button>
+          <button
+            class="btn btn-sm"
+            :class="{ 'btn-primary': showLibrary }"
+            @click="panel = showLibrary ? null : 'library'"
+          >
             <Plus :size="13" /> 从题库添加
             <ChevronUp v-if="showLibrary" :size="13" />
             <ChevronDown v-else :size="13" />
           </button>
         </div>
 
+        <AgentAssembly
+          v-if="showAgent"
+          :format="format"
+          :show-answer="options.showAnswer"
+          :show-number="options.showNumber"
+          :busy="exporting || contentBusy || !preferencesReady"
+          @apply="applyAgentDraft"
+        />
         <div v-if="showLibrary" class="library-panel">
           <div class="search-box" style="width: 100%; max-width: 420px">
             <Search
@@ -423,26 +495,28 @@ async function exportWithAvailableContent() {
           </div>
         </div>
 
-        <div class="selected-area">
+        <div ref="area" class="selected-area">
           <div v-if="!selectedQuestions.length" class="empty">
             <div class="empty-icon"><Package :size="24" /></div>
             <div class="empty-title">还没有选择题目</div>
-            <div class="empty-desc">
-              关闭弹窗后到题库点「选择题目」挑选，或使用上方「从题库添加」快速添加。选中的题目会按下面的顺序排版。
-            </div>
+            <div class="empty-desc">从题库手动添加，或用上方「Agent 组卷」按要求挑题。</div>
             <div style="display: flex; gap: 8px; margin-top: 6px">
-              <button class="btn" @click="showLibrary = true"><Plus :size="14" /> 从题库添加</button>
+              <button class="btn" @click="panel = 'library'"><Plus :size="14" /> 从题库添加</button>
             </div>
           </div>
 
           <template v-else>
             <div class="selected-head">
               <div class="hint">拖动左侧手柄调整顺序。</div>
-              <div class="hint">共 {{ selectedQuestions.length }} 题</div>
+              <div v-if="pageCount > 1" class="hint">
+                <button class="btn btn-sm" :disabled="page === 1" @click="page--">上一页</button>
+                {{ page }} / {{ pageCount }}
+                <button class="btn btn-sm" :disabled="page === pageCount" @click="page++">下一页</button>
+              </div>
             </div>
             <div class="selected-list">
               <div
-                v-for="(q, index) in selectedQuestions"
+                v-for="{ q, index } in pageRows"
                 :key="q.id"
                 class="selected-row"
                 :class="{ dragging: dragIndex === index }"
@@ -489,7 +563,7 @@ async function exportWithAvailableContent() {
       </div>
 
       <aside class="export-side">
-        <div class="export-side-body">
+        <div class="export-side-body" :inert="exporting">
           <div class="side-group">
             <div class="section-title">导出格式</div>
             <div class="format-grid">
@@ -612,7 +686,10 @@ async function exportWithAvailableContent() {
             <Download v-else :size="16" />
             {{ exporting ? '正在导出…' : `导出 ${selectedQuestions.length} 道题` }}
           </button>
-          <div v-if="exporting" class="hint" style="text-align: center; margin-top: 8px">{{ exportingLabel }}</div>
+          <div v-if="exporting" class="hint" style="text-align: center; margin-top: 8px">
+            {{ exportingLabel }}
+            <button v-if="canCancel" class="btn btn-sm btn-ghost" @click="cancelExport">停止导出</button>
+          </div>
 
           <div v-if="format !== 'zip' && missingContentQuestions.length" class="export-warning">
             <AlertTriangle :size="13" /> {{ missingContentQuestions.length }} 道题未生成题目文档。
@@ -667,7 +744,7 @@ async function exportWithAvailableContent() {
       </div>
 
       <div v-else class="missing-list">
-        <div v-for="q in missingContentQuestions" :key="q.id" class="missing-row">
+        <div v-for="q in missingContentQuestions.slice(0, contentLimit)" :key="q.id" class="missing-row">
           <div class="missing-head">
             <button
               class="missing-thumb"
@@ -688,6 +765,13 @@ async function exportWithAvailableContent() {
           </div>
           <QuestionThumb v-if="missingPreviewId === q.id" class="missing-preview" :question="q" />
         </div>
+        <button
+          v-if="missingContentQuestions.length > contentLimit"
+          class="btn btn-sm"
+          @click="contentLimit += pageSize"
+        >
+          显示更多
+        </button>
       </div>
     </section>
 
@@ -706,7 +790,7 @@ async function exportWithAvailableContent() {
       </div>
 
       <div v-else class="missing-list">
-        <div v-for="q in missingQuestions" :key="q.id" class="missing-row">
+        <div v-for="q in missingQuestions.slice(0, answerLimit)" :key="q.id" class="missing-row">
           <div class="missing-head">
             <button
               class="missing-thumb"
@@ -723,6 +807,9 @@ async function exportWithAvailableContent() {
           </div>
           <QuestionThumb v-if="missingPreviewId === q.id" class="missing-preview" :question="q" />
         </div>
+        <button v-if="missingQuestions.length > answerLimit" class="btn btn-sm" @click="answerLimit += pageSize">
+          显示更多
+        </button>
       </div>
     </section>
 
@@ -811,7 +898,7 @@ async function exportWithAvailableContent() {
   border-radius: 8px;
   padding: 6px 9px;
 }
-.library-item img {
+.library-item :deep(.question-thumb) {
   width: 40px;
   height: 44px;
   object-fit: contain;
@@ -835,6 +922,10 @@ async function exportWithAvailableContent() {
   flex-direction: column;
 }
 .selected-head {
+  position: sticky;
+  top: -14px;
+  z-index: 1;
+  background: white;
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -16,7 +16,8 @@ use crate::mcp::tools;
 const INSTRUCTIONS: &str = "知题题库接口。你负责自己看图识别与切题，本服务只负责落盘。\
 典型流程：paper_import 导入试卷 → 用 paper_get 拿到的 filePath 自己读图、切出每道题的原图 → \
 question_create 上传题目原图与 regions → question_set_content 写入识别出的题干与公式。\
-只接受 PDF 与图片，其它格式先自行转换。删除类工具不可恢复。";
+只接受 PDF 与图片，其它格式先自行转换。删除类工具不可恢复。\
+组卷使用 export_candidates 筛选题库，按题序调用 export_set_draft 提交草稿，用户在知题确认并导出文件。";
 
 /// 只读工具：不改动题库。
 const READ_ONLY: &[&str] = &[
@@ -24,6 +25,8 @@ const READ_ONLY: &[&str] = &[
     "paper_list",
     "paper_get",
     "question_list",
+    "export_candidates",
+    "export_get_draft",
     "question_get",
     "knowledge_list",
 ];
@@ -90,7 +93,7 @@ impl ServerHandler for ZhitiServer {
                 tokio::task::spawn_blocking(move || tools::call(&app, &name, &args)).await;
             let result = match outcome {
                 Ok(Ok(value)) => {
-                    let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+                    let text = serde_json::to_string(&value).unwrap_or_default();
                     let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
                     result.structured_content = Some(value);
                     result

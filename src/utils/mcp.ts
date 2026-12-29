@@ -37,6 +37,9 @@ export const MCP_TOOLS: McpToolInfo[] = [
   { name: 'paper_get', summary: '试卷详情 + 原始文件本机路径' },
   { name: 'paper_import', summary: '导入试卷（仅 PDF / 图片）' },
   { name: 'paper_delete', summary: '删除试卷及其题目' },
+  { name: 'export_candidates', summary: '按学科、年级、题型、难度和关键词分页选题' },
+  { name: 'export_set_draft', summary: '按题号顺序提交组卷草稿，交给用户确认导出' },
+  { name: 'export_get_draft', summary: '读取最新 Agent 组卷草稿' },
   { name: 'question_list', summary: '列出题目摘要' },
   { name: 'question_get', summary: '题目详情 + 题目原图本机路径' },
   { name: 'question_create', summary: '上传题目原图新建题目' },
@@ -87,7 +90,7 @@ export function buildInstallPrompt(status: McpStatus): string {
   )
 
   return [
-    '请帮我安装并连接「知题」题库的 MCP 服务，之后所有试卷导入、切题、识别都由你完成。',
+    '请帮我安装并连接「知题」题库的 MCP 服务，之后所有试卷导入、切题、识别和组卷都由你完成。',
     '',
     '一、连接信息',
     `- MCP 端点（Streamable HTTP）：${url}`,
@@ -108,6 +111,7 @@ export function buildInstallPrompt(status: McpStatus): string {
     '3. 题目内容由你自己识别，再用 question_set_content 写入：文字块行内公式写成 $...$，整行独立公式写成 $$...$$；插图用 image 类型单独上传。题干纯文本会由内容自动生成，不要另外传 text，题库列表与题目文档必须显示一致。',
     '4. 识别要忠实于原图：题号、选项、空格按原样保留，不要统一格式。',
     '5. paper_delete / question_delete 不可恢复，执行前请先向我确认。',
-    '6. 装好后先调用 library_stats 确认连接成功。'
+    '6. 装好后先调用 library_stats 确认连接成功。',
+    '7. 组卷时使用 export_candidates 分页筛选，必要时用 question_get 核对。按题序调用 export_set_draft，用户在知题确认并保存。用 export_get_draft 查看最新草稿。'
   ].join('\n')
 }

@@ -9,7 +9,7 @@ import ShortcutsDialog from './components/ShortcutsDialog.vue'
 import AiModelPicker from './components/AiModelPicker.vue'
 import SettingsDialog from './components/settings/SettingsDialog.vue'
 import OnboardingDialog from './components/OnboardingDialog.vue'
-import { initStore, PENDING_ANSWER_FLAG, refreshStore, state, ui } from './store'
+import { initStore, knowledgeNames, questionCountByPaper, PENDING_ANSWER_FLAG, refreshStore, state, ui } from './store'
 import { repository } from './services/repository'
 import { changeDataDir, getStorageState, migrateData } from './utils/storage'
 import { toast } from './composables/toast'
@@ -47,14 +47,14 @@ const topbar = computed<{ title: string; subtitle: string }>(() => {
     return {
       title: activePaper.value?.title || '题目切割',
       subtitle: activePaper.value
-        ? `${subjectName(activePaper.value.subject)} · ${activePaper.value.grade} · 共 ${activePaper.value.page_count} 页 · 已切割 ${state.questions.filter((q) => q.paper_id === activePaper.value!.id).length} 题`
+        ? `${subjectName(activePaper.value.subject)} · ${activePaper.value.grade} · 共 ${activePaper.value.page_count} 页 · 已切割 ${questionCountByPaper.value.get(activePaper.value.id) ?? 0} 题`
         : '请先导入一份 PDF 或图片试卷'
     }
   }
   if (path === '/library') {
     return {
       title: '题库',
-      subtitle: `共 ${state.questions.length} 道题 · 来自 ${state.papers.length} 份试卷 · 覆盖 ${new Set(state.questions.flatMap((q) => q.knowledge)).size} 个知识点`
+      subtitle: `共 ${state.questions.length} 道题 · 来自 ${state.papers.length} 份试卷 · 覆盖 ${knowledgeNames.value.size} 个知识点`
     }
   }
   return { title: '试卷库', subtitle: `共 ${state.papers.length} 份试卷 · 导入试卷后即可开始切割` }
@@ -131,7 +131,12 @@ function onKeydown(event: KeyboardEvent): void {
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   try {
-    unlistenMcp = await listen('mcp:changed', scheduleRefresh)
+    unlistenMcp = await listen<{ tool: string }>('mcp:changed', ({ payload }) => {
+      if (payload.tool === 'export_set_draft') {
+        ui.agentDraftVersion++
+        toast('Agent 组卷草稿已送达，请在「题库 → 组卷导出 → Agent 组卷」查看', 'success', 6000)
+      } else scheduleRefresh()
+    })
   } catch {
     unlistenMcp = null
   }

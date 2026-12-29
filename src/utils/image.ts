@@ -1,5 +1,7 @@
 export function dataUrlToBytes(dataUrl: string): Uint8Array {
   const base64 = dataUrl.split(',')[1] ?? ''
+  const bytesType = Uint8Array as typeof Uint8Array & { fromBase64?: (value: string) => Uint8Array }
+  if (bytesType.fromBase64) return bytesType.fromBase64(base64)
   const binary = atob(base64)
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)

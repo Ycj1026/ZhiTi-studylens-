@@ -32,15 +32,11 @@ export function baseUrlIssue(raw: string): string | null {
   return '接口地址需以 https 开头（本机服务除外）。'
 }
 
-/**
- * 识图模型的名称启发式：只用于接口返回的模型（接口通常只给 id）。
- * 宁可保守：猜错成「支持图片」会让请求在服务商侧失败，保存后可在
- * 模型「选项」里按实际情况修改。
- */
+/** 厂商未声明输入类型或手填 ID 时才按名称提示。 */
 const VISION_HINT =
-  /(^|[-_.])(vl|vision|omni|multimodal)([-_.]|$)|deepseek-flash|qwen3\.8-(max|flash)|qwen3\.7-plus|qwen3\.6-(plus|flash)|kimi-k3|kimi-k2\.[5-7]|glm-5\.3-flash|glm-4v|qwen-vl|gpt-4o|gpt-4\.[1-9]|gpt-[5-9]|llava|pixtral|internvl/i
+  /(^|[-_./:])(vl|vision|omni|multimodal)([-_./:]|$)|glm-\d+(?:\.\d+)?v\b|deepseek-flash|qwen3\.8-(max|flash)|qwen3\.7-plus|qwen3\.6-(plus|flash)|kimi-k3|kimi-k2\.[5-7]|glm-5\.3-flash|glm-4v|qwen-vl|gpt-4o|gpt-4\.[1-9]|gpt-[5-9]|llava|pixtral|internvl/i
 
-/** 由模型 id 猜测输入模态；未知时按纯文本处理（与 DSH 的保守默认一致）。 */
+/** 由模型 id 猜测输入模态；未命中只标注文本，不代表已确认不支持图片。 */
 export function modelInputFromId(id: string): AiModality[] {
   return VISION_HINT.test(id) ? ['text', 'image'] : ['text']
 }

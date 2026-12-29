@@ -1,5 +1,6 @@
-import { computed, markRaw, reactive } from 'vue'
+import { computed, markRaw, reactive, shallowReactive } from 'vue'
 import { repository, summaryOf } from './services/repository'
+import { indexQuestions } from './utils/questionList'
 import { hasContentDoc } from './utils/contentDoc'
 import {
   apiKeyIssue,
@@ -73,6 +74,7 @@ export interface UiState {
   selectMode: boolean
   /** 导出设置弹窗开关（导出不再是独立路由页面） */
   exportOpen: boolean
+  agentDraftVersion: number
   bankKeyword: string
   /** 题库页筛选/排序/分页，跨视图切换后保留 */
   bankView: BankViewState
@@ -107,7 +109,8 @@ const aiCredentials = reactive<Record<string, string>>({})
 export const state = reactive({
   ready: false,
   papers: [] as Paper[],
-  questions: [] as QuestionSummary[],
+  // 摘要按整行替换，避免筛选时代理每个字段与知识点数组。
+  questions: shallowReactive<QuestionSummary[]>([]),
   knowledge: [] as KnowledgePoint[],
   settings: structuredClone(defaultSettings) as AppSettings,
   /** 完整题目（含图片与题目文档）按需加载后的缓存 */
@@ -123,6 +126,7 @@ export const ui = reactive<UiState>({
   exportIds: [],
   selectMode: false,
   exportOpen: false,
+  agentDraftVersion: 0,
   bankKeyword: '',
   bankView: createBankViewState(),
   cutPageByPaper: {},
@@ -169,14 +173,16 @@ export async function ensureQuestion(id: number): Promise<Question | undefined> 
   }
   const pending = detailLoading.get(id)
   if (pending) return pending
-  const task = repository
+  const task: Promise<Question | undefined> = repository
     .question(id)
     .then((question) => {
-      if (!question) return undefined
+      if (!question || detailLoading.get(id) !== task) return undefined
       cacheDetail(question)
       return question
     })
-    .finally(() => detailLoading.delete(id))
+    .finally(() => {
+      if (detailLoading.get(id) === task) detailLoading.delete(id)
+    })
   detailLoading.set(id, task)
   return task
 }
@@ -355,7 +361,7 @@ async function cleanupLegacyPresetKnowledge(): Promise<void> {
   const done = await repository.getSetting<boolean>(PRESET_CLEANUP_KEY)
   if (done) return
   const presetNames = new Set(Object.values(LEGACY_SEED_KNOWLEDGE).flat())
-  const usedNames = new Set(state.questions.flatMap((question) => question.knowledge))
+  const usedNames = knowledgeNames.value
   const removable = state.knowledge.filter((point) => presetNames.has(point.name) && !usedNames.has(point.name))
   for (const row of removable) await repository.removeKnowledge(row.id)
   const removedIds = new Set(removable.map((row) => row.id))
@@ -394,6 +400,7 @@ export function aiRoute(): AiRoute | null {
     baseURL: resolved.provider.baseURL,
     model: resolved.model.id,
     input: [...resolved.model.input],
+    inputSource: resolved.model.inputSource,
     ...(resolved.model.maxTokens === undefined ? {} : { maxTokens: resolved.model.maxTokens }),
     apiKey,
     temperature: state.settings.ai.temperature
@@ -497,7 +504,7 @@ export async function initStore(): Promise<void> {
     repository.settings()
   ])
   state.papers = papers.sort((a, b) => b.created_at.localeCompare(a.created_at))
-  state.questions = questions.sort((a, b) => a.order - b.order)
+  state.questions = shallowReactive(questions.sort((a, b) => a.order - b.order))
   state.knowledge = knowledge.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
   state.settings = { ai: normalizeAiSettings(settings?.ai) }
 
@@ -519,15 +526,17 @@ export async function refreshStore(): Promise<void> {
     repository.knowledge()
   ])
   state.papers = papers.sort((a, b) => b.created_at.localeCompare(a.created_at))
-  state.questions = questions.sort((a, b) => a.order - b.order)
+  state.questions = shallowReactive(questions.sort((a, b) => a.order - b.order))
   state.knowledge = knowledge.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+  detailLoading.clear()
   state.details.clear()
   detailOrder.length = 0
   state.detailVersion += 1
   if (ui.activePaperId && !state.papers.some((paper) => paper.id === ui.activePaperId)) {
     ui.activePaperId = state.papers[0]?.id ?? null
   }
-  if (ui.activeQuestionId && !state.questions.some((question) => question.id === ui.activeQuestionId)) {
+  if (ui.exportIds.length) ui.exportIds = ui.exportIds.filter((id) => questionById.value.has(id))
+  if (ui.activeQuestionId && !questionById.value.has(ui.activeQuestionId)) {
     ui.activeQuestionId = null
   }
 }
@@ -536,8 +545,9 @@ export async function reloadStore(): Promise<void> {
   resetBatchLayout()
   state.ready = false
   state.papers = []
-  state.questions = []
+  state.questions = shallowReactive<QuestionSummary[]>([])
   state.knowledge = []
+  detailLoading.clear()
   state.details.clear()
   detailOrder.length = 0
   state.detailVersion += 1
@@ -545,6 +555,8 @@ export async function reloadStore(): Promise<void> {
   ui.activeQuestionId = null
   ui.pendingPaperId = null
   ui.exportIds = []
+  ui.exportOpen = false
+  ui.agentDraftVersion = 0
   ui.bankKeyword = ''
   ui.bankView = createBankViewState()
   ui.cutPageByPaper = {}
@@ -637,14 +649,16 @@ export async function updatePaper(
 }
 
 export async function deletePaper(paperId: number): Promise<void> {
+  await repository.removePaper(paperId)
   const related = state.questions.filter((question) => question.paper_id === paperId)
   for (const question of related) {
+    detailLoading.delete(question.id)
     state.details.delete(question.id)
     const index = detailOrder.indexOf(question.id)
     if (index >= 0) detailOrder.splice(index, 1)
   }
-  state.questions = state.questions.filter((question) => question.paper_id !== paperId)
-  await repository.removePaper(paperId)
+  state.questions = shallowReactive(state.questions.filter((question) => question.paper_id !== paperId))
+  if (ui.exportIds.length) ui.exportIds = ui.exportIds.filter((id) => questionById.value.has(id))
   state.papers = state.papers.filter((paper) => paper.id !== paperId)
   delete ui.cutPageByPaper[paperId]
   if (ui.activePaperId === paperId) ui.activePaperId = state.papers[0]?.id ?? null
@@ -720,12 +734,13 @@ export async function updateQuestion(id: number, patch: Partial<Question>): Prom
 }
 
 export async function deleteQuestion(id: number): Promise<void> {
-  state.questions = state.questions.filter((question) => question.id !== id)
+  await repository.removeQuestion(id)
+  state.questions = shallowReactive(state.questions.filter((question) => question.id !== id))
+  detailLoading.delete(id)
   state.details.delete(id)
   const index = detailOrder.indexOf(id)
   if (index >= 0) detailOrder.splice(index, 1)
   state.detailVersion += 1
-  await repository.removeQuestion(id)
   if (ui.activeQuestionId === id) ui.activeQuestionId = null
   ui.exportIds = ui.exportIds.filter((value) => value !== id)
 }
@@ -749,7 +764,13 @@ export function paperOf(question: Pick<QuestionSummary, 'paper_id'>): Paper | un
 }
 
 /** 题目 id 索引 */
-export const questionById = computed(() => new Map(state.questions.map((question) => [question.id, question])))
+export const questionById = computed(() => indexQuestions(state.questions))
+export const exportIdSet = computed(() => new Set(ui.exportIds))
+export const knowledgeNames = computed(() => {
+  const names = new Set<string>()
+  for (const q of state.questions) for (const name of q.knowledge) names.add(name)
+  return names
+})
 
 /** 题目在所属试卷内的序号（从 1 开始），与 state.questions 的排列顺序一致 */
 const questionIndexById = computed(() => {

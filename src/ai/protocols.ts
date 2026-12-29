@@ -37,6 +37,15 @@ interface ListingEntry {
   name?: unknown
   display_name?: unknown
   displayName?: unknown
+  input?: unknown
+  input_modalities?: unknown
+  inputModalities?: unknown
+  architecture?: { input_modalities?: unknown; modality?: unknown } | null
+  modalities?: { input?: unknown } | null
+  capabilities?: { vision?: unknown } | null
+  supports_vision?: unknown
+  supportsVision?: unknown
+  supports_image_input?: unknown
   contextWindow?: unknown
   context_window?: unknown
   context_length?: unknown
@@ -47,6 +56,30 @@ interface ListingEntry {
   max_tokens?: unknown
   limit?: { context?: unknown; output?: unknown } | null
   top_provider?: { max_completion_tokens?: unknown } | null
+}
+
+function listingInput(id: string, entry: ListingEntry | null): Pick<AiModel, 'input' | 'inputSource'> {
+  const modality = entry?.architecture?.modality
+  const inputs =
+    typeof modality === 'string' && modality.includes('->') ? modality.split('->')[0].split('+') : undefined
+  for (const values of [
+    entry?.input_modalities,
+    entry?.inputModalities,
+    entry?.architecture?.input_modalities,
+    entry?.modalities?.input,
+    entry?.input,
+    inputs
+  ]) {
+    if (!Array.isArray(values)) continue
+    const names = new Set(values.map((value) => String(value).toLowerCase().trim()))
+    if (names.has('image') || names.has('vision') || names.has('image_url'))
+      return { input: ['text', 'image'], inputSource: 'provider' }
+    if (names.has('text')) return { input: ['text'], inputSource: 'provider' }
+  }
+  const vision =
+    entry?.capabilities?.vision ?? entry?.supports_vision ?? entry?.supportsVision ?? entry?.supports_image_input
+  if (typeof vision === 'boolean') return { input: vision ? ['text', 'image'] : ['text'], inputSource: 'provider' }
+  return { input: modelInputFromId(id), inputSource: 'inferred' }
 }
 
 function positiveInteger(...candidates: readonly unknown[]): number | undefined {
@@ -105,7 +138,7 @@ function readOpenAIListing(data: unknown): AiModel[] {
     models.push({
       id,
       name: nonEmptyString(entry?.name, entry?.display_name, entry?.displayName) ?? id,
-      input: modelInputFromId(id),
+      ...listingInput(id, entry),
       ...(contextWindow === undefined ? {} : { contextWindow }),
       ...(maxTokens === undefined ? {} : { maxTokens })
     })

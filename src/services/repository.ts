@@ -24,13 +24,15 @@ export interface SavedQuestionKeys {
   answer_image_key: string | null
 }
 
+type QuestionLoadMode = 'full' | 'zip' | 'pdf' | 'pdf-with-answers'
+
 export interface Repository {
   papers(): Promise<Paper[]>
   savePaper(paper: Paper): Promise<number>
   removePaper(id: number): Promise<void>
 
   questions(): Promise<QuestionSummary[]>
-  question(id: number): Promise<Question | undefined>
+  question(id: number, mode?: QuestionLoadMode): Promise<Question | undefined>
   saveQuestion(question: Question): Promise<SavedQuestionKeys>
   removeQuestion(id: number): Promise<void>
   clearQuestions(): Promise<void>
@@ -168,14 +170,16 @@ class DesktopRepository implements Repository {
     return await invoke<QuestionSummary[]>('questions_list')
   }
 
-  async question(id: number): Promise<Question | undefined> {
+  async question(id: number, mode: QuestionLoadMode = 'full'): Promise<Question | undefined> {
     assertDesktop()
     const raw = await invoke<RawQuestion | null>('question_get', { id })
     if (!raw) return undefined
     const [image, answerImage, content] = await Promise.all([
       raw.image_key ? mediaDataUrl(raw.image_key).catch(() => '') : Promise.resolve(''),
-      raw.answer_image_key ? mediaDataUrl(raw.answer_image_key).catch(() => undefined) : Promise.resolve(undefined),
-      raw.content ? resolveContent(raw.content) : Promise.resolve(undefined)
+      (mode === 'full' || mode === 'pdf-with-answers') && raw.answer_image_key
+        ? mediaDataUrl(raw.answer_image_key).catch(() => undefined)
+        : Promise.resolve(undefined),
+      mode !== 'zip' && raw.content ? resolveContent(raw.content) : Promise.resolve(undefined)
     ])
     return {
       ...raw,
@@ -309,7 +313,7 @@ export const repository: Repository = {
   savePaper: (paper) => current.savePaper(paper),
   removePaper: (id) => current.removePaper(id),
   questions: () => current.questions(),
-  question: (id) => current.question(id),
+  question: (id, mode) => current.question(id, mode),
   saveQuestion: (question) => current.saveQuestion(question),
   removeQuestion: (id) => current.removeQuestion(id),
   clearQuestions: () => current.clearQuestions(),

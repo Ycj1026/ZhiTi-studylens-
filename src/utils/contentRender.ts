@@ -451,9 +451,15 @@ export async function renderQuestionBlock(
     }
 
     await ensureFonts(host)
-    await settleImages(host)
-    cleanupImages(host)
-    await settleImages(host)
+    // 纯文字与公式在 nextTick 后已就绪，无需每题固定等待两轮图片挂载。
+    if (
+      blocks.some((block) => block.type === 'image') ||
+      (options.showAnswer && question.answerBlocks?.some((block) => block.type === 'image'))
+    ) {
+      await settleImages(host)
+      cleanupImages(host)
+      await settleImages(host)
+    }
     await nextTick()
 
     const scale = Math.max(0.1, targetWidthPx / PAPER_WIDTH_PX)

@@ -2,7 +2,7 @@
 // 在各自分支内动态 import，避免进入导出页就一次性加载重库
 import { difficultyLabel, type ExportOptions, type Question } from '../types'
 import { createTextCanvas, dataUrlToBytes, loadImage, mimeOf, sanitizeFileName } from './image'
-import { renderQuestionBlock } from './contentRender'
+import { repository } from '../services/repository'
 
 const DPI = 200
 const PX_PER_MM = DPI / 25.4
@@ -132,6 +132,7 @@ function nextSliceHeight(breaks: number[], offset: number, capacity: number): nu
 
 /** 渲染一道题的排版块；失败时回退原图 */
 async function renderBlock(question: Question, options: ExportOptions, widthPx: number): Promise<RenderedBlock | null> {
+  const { renderQuestionBlock } = await import('./contentRender')
   const rendered = await renderQuestionBlock(question, options, widthPx)
   if (rendered.canvas) return { canvas: rendered.canvas, breaks: rendered.breaks, fallback: false, reason: '' }
 
@@ -145,8 +146,29 @@ function baseName(options: ExportOptions): string {
   return sanitizeFileName(options.fileName || options.title || '试卷')
 }
 
+// 每批只持有四道完整题，避免整卷同时展开图片和文档。批内并行读取，按题序消费。
+type ExportSource = Question[] | { ids: number[] }
+function questionCount(source: ExportSource) {
+  return Array.isArray(source) ? source.length : source.ids.length
+}
+export async function* readExportQuestions(source: ExportSource, format: ExportFormat, showAnswer: boolean) {
+  if (Array.isArray(source)) {
+    yield* source.entries()
+    return
+  }
+  const mode = format === 'zip' ? 'zip' : showAnswer ? 'pdf-with-answers' : 'pdf'
+  for (let start = 0; start < source.ids.length; start += 4) {
+    const ids = source.ids.slice(start, start + 4)
+    const batch = await Promise.all(ids.map((id) => repository.question(id, mode)))
+    for (const [offset, question] of batch.entries()) {
+      if (!question) throw new Error(`第 ${start + offset + 1} 题已删除，请重新检查选题`)
+      yield [start + offset, question] as const
+    }
+  }
+}
+
 export async function exportPdf(
-  questions: Question[],
+  questions: ExportSource,
   options: ExportOptions,
   onProgress?: (progress: ExportProgress) => void
 ): Promise<ExportResult> {
@@ -179,13 +201,12 @@ export async function exportPdf(
     current.canvas.height = 0
   }
 
-  for (let i = 0; i < questions.length; i++) {
-    const question = questions[i]
-    onProgress?.({ done: i, total: questions.length })
+  for await (const [i, question] of readExportQuestions(questions, 'pdf', options.showAnswer)) {
+    onProgress?.({ done: i, total: questionCount(questions) })
     const block = await renderBlock(question, options, blockWidth)
     if (!block) {
       warnings.push(`第 ${i + 1} 题排版失败且原图不可用，已跳过`)
-      onProgress?.({ done: i + 1, total: questions.length })
+      onProgress?.({ done: i + 1, total: questionCount(questions) })
       continue
     }
     if (block.fallback) {
@@ -239,7 +260,7 @@ export async function exportPdf(
     current.y += ptToPx(18)
     block.canvas.width = 0
     block.canvas.height = 0
-    onProgress?.({ done: i + 1, total: questions.length })
+    onProgress?.({ done: i + 1, total: questionCount(questions) })
   }
 
   await flushPage()
@@ -251,19 +272,26 @@ export async function exportPdf(
   }
 }
 
-export async function exportZip(questions: Question[], options: ExportOptions): Promise<ExportResult> {
+export async function exportZip(
+  questions: ExportSource,
+  options: ExportOptions,
+  onProgress?: (progress: ExportProgress) => void
+): Promise<ExportResult> {
   const { default: JSZip } = await import('jszip')
   const zip = new JSZip()
   const manifest: Record<string, unknown>[] = []
   const lines: string[] = [options.title || '题目素材包', '']
 
-  for (let i = 0; i < questions.length; i++) {
-    const question = questions[i]
-    if (!question.image) continue
-    const name = `题目${String(i + 1).padStart(2, '0')}.jpg`
-    const ext = mimeOf(question.image) === 'image/png' ? 'png' : 'jpg'
-    const fileName = ext === 'png' ? name.replace('.jpg', '.png') : name
-    zip.file(fileName, dataUrlToBytes(question.image))
+  for await (const [i, question] of readExportQuestions(questions, 'zip', options.showAnswer)) {
+    onProgress?.({ done: i, total: questionCount(questions) })
+    if (!question.image) throw new Error(`第 ${i + 1} 题缺少原图，请补齐或移出后重试`)
+    const ext = question.image.startsWith('data:image/webp')
+      ? 'webp'
+      : mimeOf(question.image) === 'image/png'
+        ? 'png'
+        : 'jpg'
+    const fileName = `题目${String(i + 1).padStart(2, '0')}.${ext}`
+    zip.file(fileName, dataUrlToBytes(question.image), { compression: 'STORE' })
     manifest.push({
       index: i + 1,
       image: fileName,
@@ -297,7 +325,7 @@ export const FORMAT_LABELS: Record<ExportFormat, string> = {
 
 export async function exportQuestions(
   format: ExportFormat,
-  questions: Question[],
+  questions: ExportSource,
   options: ExportOptions,
   onProgress?: (progress: ExportProgress) => void
 ): Promise<ExportResult> {
@@ -305,6 +333,6 @@ export async function exportQuestions(
     case 'pdf':
       return exportPdf(questions, options, onProgress)
     case 'zip':
-      return exportZip(questions, options)
+      return exportZip(questions, options, onProgress)
   }
 }

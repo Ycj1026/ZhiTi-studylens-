@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { FileText, Search } from 'lucide-vue-next'
 import { paperOf, questionIndexInPaper, state, ui } from '../store'
+import { firstMatches } from '../utils/questionList'
 import { questionTag } from '../utils/label'
 
 interface PaletteItem {
@@ -61,46 +62,42 @@ const actions: PaletteItem[] = [
 ]
 
 const items = computed<PaletteItem[]>(() => {
+  if (!ui.paletteOpen) return []
   const kw = keyword.value.trim().toLowerCase()
   const match = (value: string) => !kw || value.toLowerCase().includes(kw)
   const result: PaletteItem[] = actions.filter((item) => match(`${item.label} ${item.hint ?? ''}`))
 
-  const papers = state.papers
-    .filter((paper) => match(`${paper.title} ${paper.subject} ${paper.grade}`))
-    .slice(0, 5)
-    .map<PaletteItem>((paper) => ({
-      id: `paper-${paper.id}`,
-      label: paper.title,
-      hint: [paper.subject, paper.grade, `${paper.page_count} 页`].filter(Boolean).join(' · '),
-      group: '试卷',
-      run: () => {
-        ui.activePaperId = paper.id
-        close()
-        void router.push(`/papers/${paper.id}/cut`)
-      }
-    }))
+  const papers = firstMatches(state.papers, 5, (paper) =>
+    match(`${paper.title} ${paper.subject} ${paper.grade}`)
+  ).map<PaletteItem>((paper) => ({
+    id: `paper-${paper.id}`,
+    label: paper.title,
+    hint: [paper.subject, paper.grade, `${paper.page_count} 页`].filter(Boolean).join(' · '),
+    group: '试卷',
+    run: () => {
+      ui.activePaperId = paper.id
+      close()
+      void router.push(`/papers/${paper.id}/cut`)
+    }
+  }))
 
-  const questions = state.questions
-    .filter((question) => {
-      if (!kw) return false
-      return match(`${question.text} ${question.knowledge.join(' ')} ${paperOf(question)?.title ?? ''}`)
-    })
-    .slice(0, 8)
-    .map<PaletteItem>((question) => {
-      const index = questionIndexInPaper(question)
-      return {
-        id: `question-${question.id}`,
-        label: question.text.trim().slice(0, 46) || `题目 #${question.id}`,
-        hint: [questionTag(paperOf(question)?.subject, index), question.question_type].filter(Boolean).join(' · '),
-        group: '题目',
-        run: () => {
-          ui.pendingPaperId = question.id
-          ui.activeQuestionId = question.id
-          close()
-          void router.push('/library')
-        }
+  const questions = firstMatches(kw ? state.questions : [], 8, (question) => {
+    return match(`${question.text} ${question.knowledge.join(' ')} ${paperOf(question)?.title ?? ''}`)
+  }).map<PaletteItem>((question) => {
+    const index = questionIndexInPaper(question)
+    return {
+      id: `question-${question.id}`,
+      label: question.text.trim().slice(0, 46) || `题目 #${question.id}`,
+      hint: [questionTag(paperOf(question)?.subject, index), question.question_type].filter(Boolean).join(' · '),
+      group: '题目',
+      run: () => {
+        ui.pendingPaperId = question.id
+        ui.activeQuestionId = question.id
+        close()
+        void router.push('/library')
       }
-    })
+    }
+  })
 
   return [...result, ...papers, ...questions]
 })

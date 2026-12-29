@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowRight,
@@ -18,14 +18,14 @@ import {
   X
 } from 'lucide-vue-next'
 import AppModal from '../components/AppModal.vue'
-import ExportDialog from '../components/ExportDialog.vue'
-import QuestionPaperView from '../components/QuestionPaperView.vue'
 import {
   addKnowledgePoint,
   aiRoute,
   batchLayout,
   deleteQuestion,
   ensureQuestion,
+  exportIdSet,
+  knowledgeNames,
   paperOf,
   questionById,
   questionIndexInPaper,
@@ -57,6 +57,8 @@ import {
   type QuestionSummary
 } from '../types'
 
+const ExportDialog = defineAsyncComponent(() => import('../components/ExportDialog.vue'))
+const QuestionPaperView = defineAsyncComponent(() => import('../components/QuestionPaperView.vue'))
 const router = useRouter()
 const vueRoute = useRoute()
 
@@ -225,43 +227,50 @@ const gradeOptions = computed(() => {
     (a, b) => rank(a) - rank(b) || a.localeCompare(b, 'zh-CN')
   )
 })
-const knowledgeOptions = computed(() =>
-  Array.from(new Set(state.questions.flatMap((q) => q.knowledge))).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+const knowledgeOptions = computed(() => Array.from(knowledgeNames.value).sort((a, b) => a.localeCompare(b, 'zh-CN')))
+
+// 只有关键字搜索时才构建，连续输入复用已归一化的文本。
+const searchText = computed(() =>
+  state.questions.map((q) => {
+    const paper = paperOf(q)
+    return [q.text, q.answer, q.question_type, q.knowledge.join(' '), paper?.title ?? '', paper?.subject ?? '']
+      .join(' ')
+      .toLowerCase()
+  })
 )
 
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  const list = state.questions.filter((q) => {
-    const paper = paperOf(q)
-    if (filterSubject.value && (paper?.subject ?? '').trim() !== filterSubject.value) return false
-    if (filterGrade.value && (paper?.grade ?? '').trim() !== filterGrade.value) return false
-    if (filterYear.value && String(paper?.year) !== filterYear.value) return false
-    if (filterPaper.value && String(q.paper_id) !== filterPaper.value) return false
-    if (filterType.value && q.question_type !== filterType.value) return false
-    if (filterDifficulty.value && String(q.difficulty) !== filterDifficulty.value) return false
-    if (filterKnowledge.value && !q.knowledge.includes(filterKnowledge.value)) return false
-    if (kw) {
-      const haystack = [
-        q.text,
-        q.answer,
-        q.question_type,
-        q.knowledge.join(' '),
-        paper?.title ?? '',
-        paper?.subject ?? ''
-      ]
-        .join(' ')
-        .toLowerCase()
-      if (!haystack.includes(kw)) return false
-    }
-    return true
+  const subject = filterSubject.value,
+    grade = filterGrade.value,
+    year = filterYear.value
+  const paperId = filterPaper.value,
+    type = filterType.value,
+    difficulty = filterDifficulty.value,
+    knowledge = filterKnowledge.value
+  const byPaper = subject || grade || year
+  const texts = kw ? searchText.value : null
+  if (!byPaper && !paperId && !type && !difficulty && !knowledge && !kw && sortBy.value === 'order')
+    return state.questions
+  const list = state.questions.filter((q, index) => {
+    const paper = byPaper ? paperOf(q) : undefined
+    if (subject && (paper?.subject ?? '').trim() !== subject) return false
+    if (grade && (paper?.grade ?? '').trim() !== grade) return false
+    if (year && String(paper?.year) !== year) return false
+    if (paperId && String(q.paper_id) !== paperId) return false
+    if (type && q.question_type !== type) return false
+    if (difficulty && String(q.difficulty) !== difficulty) return false
+    if (knowledge && !q.knowledge.includes(knowledge)) return false
+    return !texts || texts[index].includes(kw)
   })
-  if (sortBy.value === 'new') return [...list].sort((a, b) => b.created_at.localeCompare(a.created_at))
-  if (sortBy.value === 'difficulty') return [...list].sort((a, b) => b.difficulty - a.difficulty || a.order - b.order)
-  return [...list].sort((a, b) => a.order - b.order)
+  if (sortBy.value === 'new') return list.sort((a, b) => b.created_at.localeCompare(a.created_at))
+  if (sortBy.value === 'difficulty') return list.sort((a, b) => b.difficulty - a.difficulty || a.order - b.order)
+  return list
 })
 
 const totalPages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)))
 const paged = computed(() => filtered.value.slice((pageIndex.value - 1) * pageSize, pageIndex.value * pageSize))
+const pageHtml = computed(() => new Map(paged.value.map((q) => [q.id, renderMathText(q.text)])))
 const hasFilters = computed(
   () =>
     !!(
@@ -384,7 +393,7 @@ function resetFilters() {
 }
 
 function toggleSelect(id: number) {
-  ui.exportIds = ui.exportIds.includes(id) ? ui.exportIds.filter((x) => x !== id) : [...ui.exportIds, id]
+  ui.exportIds = exportIdSet.value.has(id) ? ui.exportIds.filter((x) => x !== id) : [...ui.exportIds, id]
 }
 
 function selectAllVisible() {
@@ -395,10 +404,6 @@ function selectAllVisible() {
 }
 
 function goExport() {
-  if (!ui.exportIds.length) {
-    toast('请先选择需要导出的题目', 'warning')
-    return
-  }
   ui.exportOpen = true
 }
 
@@ -930,7 +935,7 @@ onMounted(async () => {
   const pendingId = ui.pendingPaperId
   if (pendingId == null) return
   ui.pendingPaperId = null
-  const question = state.questions.find((q) => q.id === pendingId)
+  const question = questionById.value.get(pendingId)
   if (!question) return
   await openQuestion(question)
   openPaper()
@@ -942,7 +947,7 @@ watch(
   async (pendingId) => {
     if (pendingId == null) return
     ui.pendingPaperId = null
-    const question = state.questions.find((q) => q.id === pendingId)
+    const question = questionById.value.get(pendingId)
     if (!question) return
     await openQuestion(question)
     openPaper()
@@ -1060,6 +1065,7 @@ onBeforeUnmount(() => {
 
           <div class="toolbar-spacer" />
 
+          <button v-if="!activePending" class="btn btn-sm" @click="goExport">组卷导出 <ArrowRight :size="13" /></button>
           <button v-if="batchLayout.running" class="btn btn-ghost btn-sm" @click="requestStopBatchRecognition">
             <X :size="12" /> 停止
           </button>
@@ -1119,7 +1125,7 @@ onBeforeUnmount(() => {
             :key="question.id"
             class="q-row"
             :class="{
-              selected: ui.exportIds.includes(question.id),
+              selected: exportIdSet.has(question.id),
               'answer-target': !!activePending && answerPickTargetId === question.id
             }"
             @click="onQuestionCardClick(question)"
@@ -1149,7 +1155,7 @@ onBeforeUnmount(() => {
               class="q-row-text"
               v-html="
                 question.text
-                  ? renderMathText(question.text)
+                  ? pageHtml.get(question.id)
                   : '<span style=\'color:#a2a9b8\'>（暂无题干文字，可打开题目文档生成）</span>'
               "
             ></div>
@@ -1195,7 +1201,9 @@ onBeforeUnmount(() => {
           >已选 <strong>{{ ui.exportIds.length }}</strong> 道题</span
         >
         <button class="btn btn-ghost btn-sm" @click="selectAllVisible">全选结果</button>
-        <button class="btn btn-primary btn-sm" @click="goExport">导出所选 <ArrowRight :size="13" /></button>
+        <button class="btn btn-primary btn-sm" @click="goExport">
+          {{ ui.exportIds.length ? '导出所选' : '组卷导出' }} <ArrowRight :size="13" />
+        </button>
       </div>
     </div>
 

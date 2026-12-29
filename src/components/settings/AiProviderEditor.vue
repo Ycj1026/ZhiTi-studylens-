@@ -160,7 +160,7 @@ const listRef = ref<HTMLElement | null>(null)
 const expanded = reactive<Record<number, boolean>>({})
 
 async function addModel(): Promise<void> {
-  draft.models.push({ id: '', name: '', input: ['text'] })
+  draft.models.push({ id: '', name: '', input: ['text'], inputSource: 'inferred' })
   await nextTick()
   const inputs = listRef.value?.querySelectorAll<HTMLInputElement>('.model-id')
   inputs?.[inputs.length - 1]?.focus()
@@ -193,6 +193,13 @@ function onRowDragEnd(): void {
   dragEnabled.value = false
 }
 
+function editModelId(model: AiModel, value: string) {
+  model.id = value
+  if (model.inputSource === 'manual') return
+  model.input = modelInputFromId(value.trim())
+  model.inputSource = 'inferred'
+}
+
 function toggleInput(model: AiModel, modality: 'text' | 'image', checked: boolean): void {
   const next = new Set(model.input)
   if (checked) next.add(modality)
@@ -201,6 +208,7 @@ function toggleInput(model: AiModel, modality: 'text' | 'image', checked: boolea
     toast('至少保留一种输入类型。', 'warning')
     return
   }
+  model.inputSource = 'manual'
   model.input = (['text', 'image'] as const).filter((item) => next.has(item))
 }
 
@@ -212,7 +220,7 @@ const discovery = reactive({
   error: '',
   query: '',
   candidates: [] as AiModel[],
-  checked: [] as string[]
+  checked: new Set<string>()
 })
 
 const filteredCandidates = computed(() => {
@@ -238,11 +246,12 @@ async function openDiscovery(): Promise<void> {
       apiKey: draftKey() || undefined
     })
     discovery.candidates = models
-    discovery.checked = models.map((model) => model.id).filter((id) => draft.models.some((item) => item.id === id))
+    const configured = new Set(draft.models.map((item) => item.id))
+    discovery.checked = new Set(models.map((model) => model.id).filter((id) => configured.has(id)))
     if (!models.length) discovery.error = '服务商未返回模型，请手动添加模型 ID'
   } catch (error) {
     discovery.candidates = []
-    discovery.checked = []
+    discovery.checked.clear()
     discovery.error = (error as Error).message || '获取模型列表失败'
   } finally {
     discovery.loading = false
@@ -250,29 +259,33 @@ async function openDiscovery(): Promise<void> {
 }
 
 function toggleCandidate(id: string): void {
-  discovery.checked = discovery.checked.includes(id)
-    ? discovery.checked.filter((item) => item !== id)
-    : [...discovery.checked, id]
+  if (discovery.checked.has(id)) discovery.checked.delete(id)
+  else discovery.checked.add(id)
 }
 
 /**
  * 采用勾选结果：
  * - 接口未列出的已配置模型保持不变；
- * - 勾选的保留/追加（已有条目沿用原来的容量与模态）；
+ * - 勾选的保留/追加（已有条目保留手动选项，更新服务商声明）；
  * - 取消勾选的移除。保存前不落盘。
  */
 function applyDiscovery(): void {
-  const listed = new Set(discovery.candidates.map((model) => model.id))
+  const listed = new Map(discovery.candidates.map((model) => [model.id, model]))
   const checked = new Set(discovery.checked)
   const next: AiModel[] = []
   for (const existing of draft.models) {
-    if (!listed.has(existing.id)) next.push(existing)
-    else if (checked.has(existing.id)) next.push(existing)
+    const candidate = listed.get(existing.id)
+    if (!candidate) next.push(existing)
+    else if (checked.delete(existing.id)) {
+      if (existing.inputSource !== 'manual' && candidate.inputSource === 'provider') {
+        existing.input = [...candidate.input]
+        existing.inputSource = 'provider'
+      }
+      next.push(existing)
+    }
   }
   for (const candidate of discovery.candidates) {
-    if (!checked.has(candidate.id)) continue
-    if (next.some((model) => model.id === candidate.id)) continue
-    next.push({ ...candidate, input: candidate.input.length ? candidate.input : modelInputFromId(candidate.id) })
+    if (checked.has(candidate.id)) next.push(candidate)
   }
   if (!next.length) {
     toast('至少保留一个模型。', 'warning')
@@ -315,6 +328,7 @@ async function runTest(): Promise<void> {
     baseURL: draft.baseURL,
     model: model.id,
     input: [...model.input],
+    inputSource: model.inputSource,
     apiKey: key,
     temperature: 0.2
   }
@@ -366,7 +380,8 @@ async function save(): Promise<void> {
     const cleaned: AiModel = {
       id: model.id.trim(),
       name: model.name.trim() || model.id.trim(),
-      input: [...model.input]
+      input: [...model.input],
+      inputSource: model.inputSource
     }
     if (typeof model.contextWindow === 'number' && Number.isInteger(model.contextWindow) && model.contextWindow > 0) {
       cleaned.contextWindow = model.contextWindow
@@ -549,7 +564,13 @@ const description = computed(() =>
               >
                 <GripVertical :size="15" />
               </div>
-              <input v-model="model.id" class="input mono model-id" placeholder="模型 ID" spellcheck="false" />
+              <input
+                :value="model.id"
+                @input="editModelId(model, ($event.target as HTMLInputElement).value)"
+                class="input mono model-id"
+                placeholder="模型 ID"
+                spellcheck="false"
+              />
               <input v-model="model.name" class="input model-name" placeholder="显示名称" spellcheck="false" />
               <button
                 class="btn btn-ghost btn-icon"
@@ -590,7 +611,9 @@ const description = computed(() =>
                       图片
                     </label>
                   </div>
-                  <div class="hint">识别题目需勾选「图片」。</div>
+                  <div class="hint">
+                    {{ model.inputSource === 'inferred' ? '按名称推断，可手动指定。' : '勾选「图片」启用识图。' }}
+                  </div>
                 </div>
               </div>
             </div>
@@ -605,7 +628,7 @@ const description = computed(() =>
             <strong>可用模型</strong>
             <button class="btn btn-ghost btn-sm" @click="discoveryOpen = false">收起</button>
           </div>
-          <div class="hint" style="margin-top: 2px">「识图」为推断结果，可在选项中修改。</div>
+          <div class="hint" style="margin-top: 2px">「识图」来自服务商声明或名称推断，手动选项优先。</div>
           <div v-if="discovery.loading" class="hint"><Loader2 :size="12" class="spin" /> 正在获取…</div>
           <div v-else-if="discovery.error" class="hint" style="color: var(--zt-state-error)">{{ discovery.error }}</div>
           <template v-else>
@@ -617,7 +640,7 @@ const description = computed(() =>
               <label v-for="candidate in filteredCandidates" :key="candidate.id" class="candidate">
                 <input
                   type="checkbox"
-                  :checked="discovery.checked.includes(candidate.id)"
+                  :checked="discovery.checked.has(candidate.id)"
                   @change="toggleCandidate(candidate.id)"
                 />
                 <span class="mono">{{ candidate.id }}</span>
@@ -626,7 +649,7 @@ const description = computed(() =>
               <div v-if="!filteredCandidates.length" class="hint">没有匹配的模型。</div>
             </div>
             <div class="discovery-actions">
-              <span class="hint">已选 {{ discovery.checked.length }} 个</span>
+              <span class="hint">已选 {{ discovery.checked.size }} 个</span>
               <button class="btn btn-sm btn-primary" @click="applyDiscovery">更新列表</button>
             </div>
           </template>

@@ -48,13 +48,20 @@ function normalizeModel(raw: unknown, fallbackId?: string): AiModel | null {
   const declared = Array.isArray(item.input)
     ? item.input.filter((value): value is 'text' | 'image' => value === 'text' || value === 'image')
     : []
-  const input = declared.length ? Array.from(new Set(declared)) : modelInputFromId(id)
+  // 旧版本手填 ID 固定保存 ['text']，未记录是否手动调整过，不能据此判定不支持图片。
+  const inputSource =
+    declared.length && (item.inputSource === 'manual' || item.inputSource === 'provider')
+      ? item.inputSource
+      : 'inferred'
+  const input =
+    inputSource !== 'inferred' || declared.includes('image') ? Array.from(new Set(declared)) : modelInputFromId(id)
   const contextWindow = positiveInteger(item.contextWindow)
   const maxTokens = positiveInteger(item.maxTokens)
   return {
     id,
     name: text(item.name) || id,
     input,
+    inputSource,
     ...(contextWindow === undefined ? {} : { contextWindow }),
     ...(maxTokens === undefined ? {} : { maxTokens })
   }
@@ -66,16 +73,20 @@ function normalizeProvider(id: string, raw: unknown): AiProviderConfig | null {
   const item = raw as Record<string, unknown>
   const baseURL = text(item.baseURL) || text(item.baseUrl)
   const models: AiModel[] = []
+  const seen = new Set<string>()
   if (Array.isArray(item.models)) {
     for (const entry of item.models) {
       const model = normalizeModel(entry)
-      if (model && !models.some((existing) => existing.id === model.id)) models.push(model)
+      if (model && !seen.has(model.id)) {
+        seen.add(model.id)
+        models.push(model)
+      }
     }
   }
   // 兼容更早的「一个服务商一个模型」写法
   const singleModel = text(item.model)
   if (singleModel && !models.some((model) => model.id === singleModel)) {
-    models.push({ id: singleModel, name: singleModel, input: modelInputFromId(singleModel) })
+    models.push({ id: singleModel, name: singleModel, inputSource: 'inferred', input: modelInputFromId(singleModel) })
   }
   if (!models.length) return null
   // 目前只有 OpenAI 兼容协议；未知值按它处理，避免旧数据被丢弃
@@ -139,7 +150,9 @@ function legacyProvider(id: string, raw: unknown, fallbackModel = ''): AiProvide
   const model = text(item.model) || fallbackModel
   if (!baseURL && !model) return null
   const entry = catalogProvider(id)
-  const models: AiModel[] = model ? [{ id: model, name: model, input: modelInputFromId(model) }] : []
+  const models: AiModel[] = model
+    ? [{ id: model, name: model, inputSource: 'inferred', input: modelInputFromId(model) }]
+    : []
   if (!models.length) return null
   return {
     id,
@@ -172,7 +185,12 @@ function normalizeLegacy(saved: LegacySettings): AiSettings {
     if (base) {
       base.baseURL = legacyBaseURL || base.baseURL
       if (legacyModel && !base.models.some((model) => model.id === legacyModel)) {
-        base.models.push({ id: legacyModel, name: legacyModel, input: modelInputFromId(legacyModel) })
+        base.models.push({
+          id: legacyModel,
+          name: legacyModel,
+          inputSource: 'inferred',
+          input: modelInputFromId(legacyModel)
+        })
       }
       providers[active] = base
     }
