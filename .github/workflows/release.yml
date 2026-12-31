@@ -121,16 +121,16 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ needs.check-version.outputs.tag }}
-          releaseName: 'zhiti v__VERSION__'
+          releaseName: 'StudyLens-desktop v__VERSION__'
           releaseBody: |
             自动构建产物（未签名）：
 
-            - Windows: `zhiti_<version>_x64-setup.exe`
-            - macOS (Intel): `zhiti_<version>_x64.dmg`
-            - macOS (Apple Silicon): `zhiti_<version>_aarch64.dmg`
+            - Windows: `StudyLens-desktop_<version>_x64-setup.exe`
+            - macOS (Intel): `StudyLens-desktop_<version>_x64.dmg`
+            - macOS (Apple Silicon): `StudyLens-desktop_<version>_aarch64.dmg`
 
             macOS 首次打开若被 Gatekeeper 拦截，请右键 → 打开，或执行：
-            xattr -dr com.apple.quarantine /Applications/zhiti.app
+            xattr -dr com.apple.quarantine /Applications/StudyLens-desktop.app
           releaseDraft: true
           prerelease: false
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}

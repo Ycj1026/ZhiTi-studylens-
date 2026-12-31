@@ -55,7 +55,7 @@ async function copyRequest() {
       props.showNumber
     )
     if (!(await copyText(prompt))) throw new Error('复制失败，请重试')
-    toast('已复制组卷要求，粘贴给已连接知题的 Agent 后，在这里查看草稿。', 'success', 5000)
+    toast('已复制组卷要求，粘贴给已连接StudyLens-desktop的 Agent 后，在这里查看草稿。', 'success', 5000)
   } catch (error) {
     toast(error instanceof Error ? error.message : '读取 MCP 状态失败，请检查设置。', 'error')
   } finally {
@@ -66,7 +66,9 @@ async function copyRequest() {
 
 <template>
   <section class="assembly">
-    <div class="hint">写下要求，复制给已连接知题 MCP 的 Agent。首次连接请查看「设置 → MCP 使用说明」。</div>
+    <div class="hint">
+      写下要求，复制给已连接StudyLens-desktop MCP 的 Agent。首次连接请查看「设置 → MCP 使用说明」。
+    </div>
     <textarea
       class="input"
       v-model="request"

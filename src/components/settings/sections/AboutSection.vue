@@ -19,6 +19,7 @@ onMounted(async () => {
 
 <template>
   <div class="section">
+    <div class="about-row"><span>应用名称</span><strong>StudyLens-desktop</strong></div>
     <div class="about-row">
       <span>版本</span><strong>{{ APP_VERSION }}</strong>
     </div>

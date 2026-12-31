@@ -94,7 +94,30 @@ vi.mock('../../src/studylens/api', () => ({
   onStudyLensProgress: vi.fn(async () => () => {})
 }))
 
+vi.mock('../../src/studylens/account', async () => {
+  const { ref } = await import('vue')
+  const studyLensAccount = ref<{ username: string; logged_in_at: string } | null>({
+    username: 'tester',
+    logged_in_at: ''
+  })
+  const studyLensAccountLoaded = ref(true)
+  return {
+    ACCOUNT_SETTING_KEY: 'studylens_account',
+    studyLensAccount,
+    studyLensAccountLoaded,
+    loadStudyLensAccount: vi.fn(async () => studyLensAccount.value),
+    loginStudyLensAccount: vi.fn(async (username: string) => {
+      studyLensAccount.value = { username, logged_in_at: '' }
+      return studyLensAccount.value
+    }),
+    logoutStudyLensAccount: vi.fn(async () => {
+      studyLensAccount.value = null
+    })
+  }
+})
+
 import SettingsDialog from '../../src/components/settings/SettingsDialog.vue'
+import { studyLensAccount } from '../../src/studylens/account'
 import { normalizeAiSettings } from '../../src/ai'
 
 function mountSettings() {
@@ -128,7 +151,8 @@ describe('设置弹窗分区导航', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('共享题库')
     expect(wrapper.text()).toContain('未分年级 · 物理')
-    expect(wrapper.text()).toContain('StudyLens 账号')
+    expect(wrapper.text()).toContain('云端同步')
+    expect(wrapper.text()).toContain('tester')
   })
 
   it('切换到 MCP 分区并显示端点与工具清单', async () => {
@@ -147,5 +171,21 @@ describe('设置弹窗分区导航', () => {
     expect(wrapper.text()).toContain('应用标识')
     expect(wrapper.text()).toContain('com.studysi.zhiti')
     expect(wrapper.text()).toContain('模型配置提示')
+  })
+
+  it('未登录时打开设置先要求登录，登录后显示设置内容', async () => {
+    studyLensAccount.value = null
+    const wrapper = mountSettings()
+    await flushPromises()
+    expect(wrapper.text()).toContain('请先登录 StudyLens 账号')
+    expect(wrapper.text()).not.toContain('默认模型')
+    const inputs = wrapper.findAll('.login-gate-form input')
+    await inputs[0].setValue('alice')
+    await inputs[1].setValue('secret')
+    await wrapper.get('.login-gate-form .btn').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('alice')
+    expect(wrapper.text()).toContain('默认模型')
+    wrapper.unmount()
   })
 })

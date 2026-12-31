@@ -152,10 +152,60 @@ export interface ExportOptions {
   showAnswer: boolean
   onePerPage: boolean
   showNumber: boolean
+  /** 分题型编排：试卷按题型分段，段首标注题量与分值 */
+  showScore?: boolean
+  /** 各题型每题分值（题型 → 分值） */
+  typeScores?: Record<string, number>
+  /** 分题型段信息，由组卷页按当前试卷结构生成，导出器用于绘制段标题 */
+  sections?: ExportSection[]
   pageSize: 'a4' | 'letter'
   margin: number
   scale: number
   fileName: string
+}
+
+export interface ExportSection {
+  type: string
+  count: number
+  /** 每题分值 */
+  score: number
+}
+
+/** 分题型编排时的题型顺序（参考学科网组卷：选择 → 判断 → 填空 → 解答 → ...） */
+export const QUESTION_TYPE_ORDER = [
+  '单选题',
+  '多选题',
+  '判断题',
+  '填空题',
+  '解答题',
+  '计算题',
+  '实验题',
+  '阅读理解',
+  '作文题',
+  '其他'
+]
+
+/** 常见题型的默认每题分值 */
+export const DEFAULT_TYPE_SCORES: Record<string, number> = {
+  单选题: 3,
+  多选题: 4,
+  判断题: 2,
+  填空题: 4,
+  解答题: 10,
+  计算题: 10,
+  实验题: 10,
+  阅读理解: 6,
+  作文题: 30,
+  其他: 5
+}
+
+export function typeOrder(type: string): number {
+  const index = QUESTION_TYPE_ORDER.indexOf(type)
+  return index === -1 ? QUESTION_TYPE_ORDER.length : index
+}
+
+export function defaultScoreOf(type: string): number {
+  return DEFAULT_TYPE_SCORES[type] ?? 5
 }
 
 export const GRADES = [

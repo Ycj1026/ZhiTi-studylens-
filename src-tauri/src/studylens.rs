@@ -108,7 +108,8 @@ fn gitee_get(client: &Client, repo: &str, path: &str) -> Result<Option<(String, 
     if !status.is_success() {
         return Err(format!("Gitee 返回 HTTP {status}：{}", brief(&text)));
     }
-    let body: Value = serde_json::from_str(&text).map_err(|_| "Gitee 响应不是合法 JSON".to_string())?;
+    let body: Value =
+        serde_json::from_str(&text).map_err(|_| "Gitee 响应不是合法 JSON".to_string())?;
     if body.is_array() {
         return Ok(None);
     }
@@ -117,12 +118,19 @@ fn gitee_get(client: &Client, repo: &str, path: &str) -> Result<Option<(String, 
     }
     let encoding = body.get("encoding").and_then(Value::as_str).unwrap_or("");
     let content = body.get("content").and_then(Value::as_str).unwrap_or("");
-    let sha = body.get("sha").and_then(Value::as_str).unwrap_or("").to_string();
+    let sha = body
+        .get("sha")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     if encoding == "none" || content.trim().is_empty() {
         // 超过 10MB 的大文件 Gitee API 不返回内容，退到 download_url
         if let Some(url) = body.get("download_url").and_then(Value::as_str) {
             if !url.is_empty() {
-                let r2 = client.get(url).send().map_err(|e| format!("下载文件失败：{e}"))?;
+                let r2 = client
+                    .get(url)
+                    .send()
+                    .map_err(|e| format!("下载文件失败：{e}"))?;
                 if !r2.status().is_success() {
                     return Err(format!("下载文件返回 HTTP {}", r2.status()));
                 }
@@ -132,7 +140,9 @@ fn gitee_get(client: &Client, repo: &str, path: &str) -> Result<Option<(String, 
         return Err(format!("{path} 内容为空或超过 Gitee 接口限制"));
     }
     let cleaned: String = content.chars().filter(|c| !c.is_whitespace()).collect();
-    let bytes = B64.decode(cleaned).map_err(|e| format!("解码 {path} 失败：{e}"))?;
+    let bytes = B64
+        .decode(cleaned)
+        .map_err(|e| format!("解码 {path} 失败：{e}"))?;
     let decoded = String::from_utf8(bytes).map_err(|e| format!("{path} 不是 UTF-8 文本：{e}"))?;
     Ok(Some((decoded, sha)))
 }
@@ -144,7 +154,10 @@ fn gitee_put(
     text: &str,
     message: &str,
 ) -> Result<(), String> {
-    let existing = gitee_get(client, repo, path).ok().flatten().map(|(_, sha)| sha);
+    let existing = gitee_get(client, repo, path)
+        .ok()
+        .flatten()
+        .map(|(_, sha)| sha);
     let mut body = json!({
         "message": message,
         "content": B64.encode(text.as_bytes()),
@@ -160,7 +173,10 @@ fn gitee_put(
             .map_err(|e| format!("写入 Gitee 失败：{e}"))?;
         if !resp.status().is_success() {
             let status = resp.status();
-            return Err(format!("写入 Gitee 返回 HTTP {status}：{}", brief(&resp.text().unwrap_or_default())));
+            return Err(format!(
+                "写入 Gitee 返回 HTTP {status}：{}",
+                brief(&resp.text().unwrap_or_default())
+            ));
         }
     } else {
         let resp = client
@@ -171,7 +187,10 @@ fn gitee_put(
             .map_err(|e| format!("写入 Gitee 失败：{e}"))?;
         if !resp.status().is_success() {
             let status = resp.status();
-            return Err(format!("写入 Gitee 返回 HTTP {status}：{}", brief(&resp.text().unwrap_or_default())));
+            return Err(format!(
+                "写入 Gitee 返回 HTTP {status}：{}",
+                brief(&resp.text().unwrap_or_default())
+            ));
         }
     }
     Ok(())
@@ -267,8 +286,18 @@ fn convert_item(item: &Value) -> Option<SharedQuestion> {
                 .collect()
         })
         .unwrap_or_default();
-    let answer = item.get("As").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let analysis = item.get("Ana").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let answer = item
+        .get("As")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let analysis = item
+        .get("Ana")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let knowledge: Vec<String> = item
         .get("T6")
         .and_then(Value::as_array)
@@ -407,8 +436,8 @@ pub fn studylens_import_shared(
             &format!("下载 {subject} 分片 {}/{total_chunks}", index + 1),
         );
         let full = format!("bank_chunks/{path}");
-        let (text, _) = gitee_get(&client, SHARED_REPO, &full)?
-            .ok_or_else(|| format!("分片不存在：{path}"))?;
+        let (text, _) =
+            gitee_get(&client, SHARED_REPO, &full)?.ok_or_else(|| format!("分片不存在：{path}"))?;
         let data: Value =
             serde_json::from_str(&text).map_err(|e| format!("分片 {path} 解析失败：{e}"))?;
         let items = data
@@ -623,8 +652,7 @@ pub fn studylens_remove_shared(
 // ---------------------------------------------------------------------------
 
 fn decrypt_users(text: &str) -> Result<Vec<Value>, String> {
-    let envelope: Value =
-        serde_json::from_str(text).map_err(|e| format!("账号库格式异常：{e}"))?;
+    let envelope: Value = serde_json::from_str(text).map_err(|e| format!("账号库格式异常：{e}"))?;
     let iv = envelope
         .get("iv")
         .and_then(Value::as_str)
@@ -643,8 +671,7 @@ fn decrypt_users(text: &str) -> Result<Vec<Value>, String> {
     let plain = cipher
         .decrypt(Nonce::from_slice(&iv_bytes), ct_bytes.as_slice())
         .map_err(|_| "账号库解密失败".to_string())?;
-    let rows: Value =
-        serde_json::from_slice(&plain).map_err(|e| format!("账号库内容异常：{e}"))?;
+    let rows: Value = serde_json::from_slice(&plain).map_err(|e| format!("账号库内容异常：{e}"))?;
     Ok(rows.as_array().cloned().unwrap_or_default())
 }
 
@@ -697,14 +724,21 @@ pub fn studylens_logout(app: AppHandle, state: State<'_, AppState>) -> Result<()
     db::ensure_ready(&app, &state)?;
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
-    conn.execute("DELETE FROM settings WHERE key = ?1", params![SETTING_ACCOUNT])
-        .map_err(error)?;
+    conn.execute(
+        "DELETE FROM settings WHERE key = ?1",
+        params![SETTING_ACCOUNT],
+    )
+    .map_err(error)?;
     Ok(())
 }
 
 fn current_account(conn: &Connection) -> Option<String> {
-    get_setting(conn, SETTING_ACCOUNT)
-        .and_then(|value| value.get("username").and_then(Value::as_str).map(str::to_string))
+    get_setting(conn, SETTING_ACCOUNT).and_then(|value| {
+        value
+            .get("username")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
 }
 
 fn cloud_path(username: &str) -> String {

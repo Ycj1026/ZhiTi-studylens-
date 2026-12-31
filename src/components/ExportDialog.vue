@@ -8,10 +8,12 @@ import {
   ChevronUp,
   Download,
   FileText,
+  Filter,
   GripVertical,
   Loader2,
   Package,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   X
@@ -33,7 +35,7 @@ import {
   ui,
   updateQuestion
 } from '../store'
-import { firstMatches, orderedQuestions } from '../utils/questionList'
+import { orderedQuestions } from '../utils/questionList'
 import { questionTag } from '../utils/label'
 import { recognizeQuestionLayout } from '../utils/layout'
 import { buildLayoutImage } from '../utils/layoutImage'
@@ -43,7 +45,14 @@ import type { AgentDraft } from '../utils/agentDraft'
 import AppModal from '../components/AppModal.vue'
 import QuestionThumb from '../components/QuestionThumb.vue'
 import { useExportPreferences } from '../stores/preferences'
-import { difficultyLabel, type ExportOptions, type QuestionSummary } from '../types'
+import {
+  defaultScoreOf,
+  difficultyLabel,
+  typeOrder,
+  type ExportOptions,
+  type ExportSection,
+  type QuestionSummary
+} from '../types'
 
 const emit = defineEmits<{ close: [] }>()
 const preferences = useExportPreferences()
@@ -65,11 +74,17 @@ function cancelExport() {
 }
 onBeforeUnmount(cancelExport)
 const dragIndex = ref<number | null>(null)
-const panel = ref<'agent' | 'library' | null>(null)
+const panel = ref<'agent' | null>(null)
 const showAgent = computed(() => panel.value === 'agent')
-const showLibrary = computed(() => panel.value === 'library')
 const preferencesReady = ref(false)
-const libraryKeyword = ref('')
+const mainTab = ref<'bank' | 'selected'>(ui.exportIds.length ? 'selected' : 'bank')
+const bankKeyword = ref('')
+const bankType = ref('')
+const bankDifficulty = ref('')
+const bankKnowledge = ref('')
+const bankPaper = ref('')
+const bankPage = ref(1)
+const bankPageSize = 20
 const preflightOpen = ref(false)
 const missingPreviewId = ref<number | null>(null)
 const contentBusyId = ref<number | null>(null)
@@ -84,6 +99,8 @@ const options = reactive<ExportOptions>({
   showAnswer: false,
   onePerPage: false,
   showNumber: false,
+  showScore: true,
+  typeScores: {},
   pageSize: 'a4',
   margin: 18,
   scale: 1,
@@ -102,6 +119,8 @@ watch(
       showAnswer: options.showAnswer,
       onePerPage: options.onePerPage,
       showNumber: options.showNumber,
+      showScore: options.showScore,
+      typeScores: { ...(options.typeScores ?? {}) },
       pageSize: options.pageSize,
       margin: options.margin,
       scale: options.scale
@@ -115,6 +134,8 @@ onMounted(async () => {
   await preferences.load()
   restoringPrefs = true
   Object.assign(options, preferences.options)
+  options.typeScores = { ...(preferences.options.typeScores ?? {}) }
+  options.showScore = preferences.options.showScore ?? true
   await nextTick()
   restoringPrefs = false
   preferencesReady.value = true
@@ -140,6 +161,7 @@ function applyAgentDraft(draft: AgentDraft) {
   options.showNumber = draft.showNumber
   format.value = draft.format
   panel.value = null
+  mainTab.value = 'selected'
   toast('已应用 Agent 草稿，可调整题序和版式后导出。', 'success')
 }
 
@@ -154,17 +176,95 @@ const currentFormat = computed(() => formats.find((item) => item.key === format.
 
 const selectedQuestions = computed(() => orderedQuestions(ui.exportIds, questionById.value))
 
-const libraryQuestions = computed(() => {
-  const kw = libraryKeyword.value.trim().toLowerCase()
-  const selected = exportIdSet.value
-  return firstMatches(
-    state.questions,
-    80,
-    (q) =>
-      !selected.has(q.id) &&
-      (!kw || [q.text, q.knowledge.join(' '), paperOf(q)?.title ?? ''].join(' ').toLowerCase().includes(kw))
+interface TypeGroup {
+  type: string
+  count: number
+  score: number
+  total: number
+}
+
+/** 试卷结构：按题型分组统计题量、每题分值与小计 */
+function groupsOf(list: QuestionSummary[]): TypeGroup[] {
+  const counts = new Map<string, number>()
+  for (const q of list) counts.set(q.question_type, (counts.get(q.question_type) ?? 0) + 1)
+  return Array.from(counts.entries())
+    .map(([type, count]) => {
+      const score = scoreOf(type)
+      return { type, count, score, total: count * score }
+    })
+    .sort((a, b) => typeOrder(a.type) - typeOrder(b.type) || a.type.localeCompare(b.type))
+}
+
+function scoreOf(type: string): number {
+  const value = options.typeScores?.[type]
+  return typeof value === 'number' && Number.isFinite(value) ? value : defaultScoreOf(type)
+}
+
+function setScore(type: string, value: number): void {
+  const next = Number.isFinite(value) ? Math.min(200, Math.max(0, Math.round(value))) : defaultScoreOf(type)
+  options.typeScores = { ...(options.typeScores ?? {}), [type]: next }
+}
+
+function onScoreInput(type: string, event: Event): void {
+  const input = event.target as HTMLInputElement
+  setScore(type, Number(input.value))
+  input.value = String(scoreOf(type))
+}
+
+/** 题库选题的筛选项 */
+const availableTypes = computed(() =>
+  Array.from(new Set(state.questions.map((q) => q.question_type).filter(Boolean))).sort(
+    (a, b) => typeOrder(a) - typeOrder(b) || a.localeCompare(b)
   )
+)
+const availablePapers = computed(() => state.papers.map((p) => p.title).filter(Boolean))
+const availableKnowledges = computed(() => {
+  const counts = new Map<string, number>()
+  for (const q of state.questions) {
+    for (const tag of q.knowledge) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+  }
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 200)
+    .map(([tag]) => tag)
 })
+
+const bankResults = computed(() => {
+  const kw = bankKeyword.value.trim().toLowerCase()
+  return state.questions.filter((q) => {
+    if (bankType.value && q.question_type !== bankType.value) return false
+    if (bankDifficulty.value && String(q.difficulty) !== bankDifficulty.value) return false
+    if (bankKnowledge.value && !q.knowledge.includes(bankKnowledge.value)) return false
+    if (bankPaper.value && (paperOf(q)?.title ?? '') !== bankPaper.value) return false
+    if (!kw) return true
+    return [q.text, q.knowledge.join(' '), paperOf(q)?.title ?? '', q.question_type]
+      .join(' ')
+      .toLowerCase()
+      .includes(kw)
+  })
+})
+const bankPageCount = computed(() => Math.max(1, Math.ceil(bankResults.value.length / bankPageSize)))
+const bankRows = computed(() =>
+  bankResults.value.slice((bankPage.value - 1) * bankPageSize, bankPage.value * bankPageSize)
+)
+watch([bankKeyword, bankType, bankDifficulty, bankKnowledge, bankPaper], () => {
+  bankPage.value = 1
+})
+watch(bankPageCount, (count) => {
+  bankPage.value = Math.min(bankPage.value, count)
+})
+
+function resetFilters(): void {
+  bankKeyword.value = ''
+  bankType.value = ''
+  bankDifficulty.value = ''
+  bankKnowledge.value = ''
+  bankPaper.value = ''
+  bankPage.value = 1
+}
+
+const typeGroups = computed(() => groupsOf(selectedQuestions.value))
+const totalScore = computed(() => typeGroups.value.reduce((sum, group) => sum + group.total, 0))
 
 const missingQuestions = computed(() => selectedQuestions.value.filter((q) => !q.answer.trim()))
 const missingContentQuestions = computed(() => selectedQuestions.value.filter((q) => !q.has_content))
@@ -186,7 +286,6 @@ watch(page, () => {
 const contentLimit = ref(pageSize)
 const answerLimit = ref(pageSize)
 const contentBusy = computed(() => contentBusyId.value != null || contentGeneratingAll.value)
-const totalQuestions = computed(() => state.questions.length)
 /** 排版使用宋体，缺失时提前提示，避免导出后才发现版式差异 */
 const fontAvailable = computed(() => {
   if (typeof document === 'undefined' || !document.fonts) return true
@@ -253,9 +352,20 @@ function removeQuestion(id: number) {
   ui.exportIds = ui.exportIds.filter((x) => x !== id)
 }
 
-function addAll() {
-  ui.exportIds = state.questions.map((q) => q.id)
-  toast(`已添加全部 ${ui.exportIds.length} 道题目`, 'success', 1800)
+function addFiltered() {
+  const selected = new Set(ui.exportIds)
+  let added = 0
+  for (const q of bankResults.value) {
+    if (selected.has(q.id)) continue
+    selected.add(q.id)
+    ui.exportIds.push(q.id)
+    added += 1
+  }
+  toast(added ? `已加入 ${added} 道题目` : '筛选结果已全部在试题篮中', 'success', 1800)
+}
+
+function toggleAgent(): void {
+  panel.value = showAgent.value ? null : 'agent'
 }
 
 function clearAll() {
@@ -308,9 +418,18 @@ async function runExport(list: QuestionSummary[]) {
   exportingLabel.value = '正在准备题目…'
   try {
     const selectedFormat = format.value
-    const ids = list.map((q) => q.id)
+    // 参考学科网「分题型编排」：开启后按 选择 → 判断 → 填空 → 解答 … 的顺序重新编排题序
+    const orderedList = options.showScore
+      ? [...list].sort((a, b) => typeOrder(a.question_type) - typeOrder(b.question_type))
+      : list
+    const ids = orderedList.map((q) => q.id)
+    const sections: ExportSection[] | undefined = options.showScore
+      ? groupsOf(orderedList).map((group) => ({ type: group.type, count: group.count, score: group.score }))
+      : undefined
     const finalOptions: ExportOptions = {
       ...options,
+      typeScores: { ...(options.typeScores ?? {}) },
+      sections,
       title: options.title || '试卷',
       fileName: options.fileName || options.title || '试卷'
     }
@@ -426,34 +545,24 @@ async function exportWithAvailableContent() {
     <div class="export-dialog">
       <div class="export-main" :inert="exporting">
         <div class="export-toolbar">
+          <div class="quiz-tabs">
+            <button class="quiz-tab" :class="{ active: mainTab === 'bank' }" @click="mainTab = 'bank'">题库选题</button>
+            <button class="quiz-tab" :class="{ active: mainTab === 'selected' }" @click="mainTab = 'selected'">
+              试题篮 <span class="tab-count">{{ selectedQuestions.length }}</span>
+            </button>
+          </div>
           <span class="hint"
-            >已选 <strong style="color: var(--text)">{{ selectedQuestions.length }}</strong> 道题</span
+            >已选 <strong style="color: var(--text)">{{ selectedQuestions.length }}</strong> 题 · 总分
+            {{ totalScore }} 分</span
           >
-          <button
-            class="btn btn-ghost btn-sm"
-            :disabled="!totalQuestions || ui.exportIds.length === totalQuestions"
-            @click="addAll"
-          >
-            全选题库
-          </button>
-          <button v-if="ui.exportIds.length" class="btn btn-ghost btn-sm" @click="clearAll">清空</button>
           <div class="toolbar-spacer" />
           <button
             class="btn btn-sm"
             :class="{ 'btn-primary': showAgent }"
             :aria-expanded="showAgent"
-            @click="panel = showAgent ? null : 'agent'"
+            @click="toggleAgent"
           >
             <Sparkles :size="13" /> Agent 组卷
-          </button>
-          <button
-            class="btn btn-sm"
-            :class="{ 'btn-primary': showLibrary }"
-            @click="panel = showLibrary ? null : 'library'"
-          >
-            <Plus :size="13" /> 从题库添加
-            <ChevronUp v-if="showLibrary" :size="13" />
-            <ChevronDown v-else :size="13" />
           </button>
         </div>
 
@@ -465,49 +574,108 @@ async function exportWithAvailableContent() {
           :busy="exporting || contentBusy || !preferencesReady"
           @apply="applyAgentDraft"
         />
-        <div v-if="showLibrary" class="library-panel">
-          <div class="search-box" style="width: 100%; max-width: 420px">
-            <Search
-              :size="14"
-              style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-3)"
-            />
-            <input
-              v-model="libraryKeyword"
-              class="input"
-              style="padding-left: 30px"
-              placeholder="搜索题干或知识点，快速添加题目…"
-            />
+
+        <template v-if="mainTab === 'bank'">
+          <div class="bank-filters">
+            <div class="search-box bank-search">
+              <Search
+                :size="14"
+                style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-3)"
+              />
+              <input
+                v-model="bankKeyword"
+                class="input"
+                style="padding-left: 30px"
+                placeholder="搜索题干、知识点、试卷…"
+              />
+            </div>
+            <select v-model="bankType" class="select" title="题型">
+              <option value="">全部题型</option>
+              <option v-for="type in availableTypes" :key="type" :value="type">{{ type }}</option>
+            </select>
+            <select v-model="bankDifficulty" class="select" title="难度">
+              <option value="">全部难度</option>
+              <option v-for="d in [1, 2, 3, 4, 5]" :key="d" :value="String(d)">{{ difficultyLabel(d) }}</option>
+            </select>
+            <select v-model="bankKnowledge" class="select" title="知识点">
+              <option value="">全部知识点</option>
+              <option v-for="tag in availableKnowledges" :key="tag" :value="tag">{{ tag }}</option>
+            </select>
+            <select v-model="bankPaper" class="select" title="来源试卷">
+              <option value="">全部试卷</option>
+              <option v-for="title in availablePapers" :key="title" :value="title">{{ title }}</option>
+            </select>
+            <button class="btn btn-sm btn-ghost" title="重置筛选" @click="resetFilters">
+              <RotateCcw :size="13" />
+            </button>
           </div>
-          <div v-if="!libraryQuestions.length" class="hint" style="padding: 10px 0">
-            没有可添加的题目，或题库已全部选中。
+
+          <div class="bank-bar">
+            <span class="hint">
+              筛选到 <strong style="color: var(--text)">{{ bankResults.length }}</strong> 道题
+            </span>
+            <div class="toolbar-spacer" />
+            <button class="btn btn-sm" :disabled="!bankResults.length" @click="addFiltered">
+              <Plus :size="13" /> 加入全部筛选结果
+            </button>
+            <button v-if="ui.exportIds.length" class="btn btn-ghost btn-sm" @click="clearAll">清空试题篮</button>
           </div>
-          <div v-else class="library-grid">
-            <div v-for="q in libraryQuestions" :key="q.id" class="library-item">
-              <QuestionThumb :question="q" />
-              <div style="flex: 1; min-width: 0">
-                <div class="library-text">{{ q.text || '（暂无题干文字）' }}</div>
-                <div class="hint" style="font-size: 11px">
-                  {{ q.question_type }} · {{ difficultyLabel(q.difficulty) }}
+
+          <div class="selected-area">
+            <div v-if="!bankResults.length" class="empty">
+              <div class="empty-icon"><Filter :size="24" /></div>
+              <div class="empty-title">没有符合条件的题目</div>
+              <div class="empty-desc">调整筛选条件，或先在题库 / StudyLens 共享题库导入更多题目。</div>
+            </div>
+            <template v-else>
+              <div class="bank-list">
+                <div v-for="q in bankRows" :key="q.id" class="bank-row">
+                  <div class="thumb"><QuestionThumb :question="q" /></div>
+                  <div style="flex: 1; min-width: 0">
+                    <div class="row-text">{{ q.text || '（暂无题干文字）' }}</div>
+                    <div class="row-meta">
+                      <span class="badge badge-gray">{{ q.question_type }}</span>
+                      <span class="hint" style="font-size: 11px">
+                        {{ difficultyLabel(q.difficulty) }} · {{ scoreOf(q.question_type) }} 分
+                      </span>
+                      <span v-if="q.knowledge.length" class="hint" style="font-size: 11px"
+                        >· {{ q.knowledge.slice(0, 2).join(' / ') }}</span
+                      >
+                      <span class="hint" style="font-size: 11px">· {{ paperOf(q)?.title }}</span>
+                    </div>
+                  </div>
+                  <button v-if="exportIdSet.has(q.id)" class="btn btn-sm" @click="removeQuestion(q.id)">
+                    <Check :size="12" /> 已选
+                  </button>
+                  <button v-else class="btn btn-sm btn-primary" @click="addQuestion(q.id)">
+                    <Plus :size="12" /> 加入
+                  </button>
                 </div>
               </div>
-              <button class="btn btn-sm btn-primary" @click="addQuestion(q.id)"><Plus :size="12" /> 添加</button>
-            </div>
+              <div v-if="bankPageCount > 1" class="bank-pager">
+                <button class="btn btn-sm" :disabled="bankPage === 1" @click="bankPage--">上一页</button>
+                <span class="hint">{{ bankPage }} / {{ bankPageCount }}</span>
+                <button class="btn btn-sm" :disabled="bankPage === bankPageCount" @click="bankPage++">下一页</button>
+              </div>
+            </template>
           </div>
-        </div>
+        </template>
 
-        <div ref="area" class="selected-area">
+        <div v-else ref="area" class="selected-area">
           <div v-if="!selectedQuestions.length" class="empty">
             <div class="empty-icon"><Package :size="24" /></div>
-            <div class="empty-title">还没有选择题目</div>
-            <div class="empty-desc">从题库手动添加，或用上方「Agent 组卷」按要求挑题。</div>
+            <div class="empty-title">试题篮还是空的</div>
+            <div class="empty-desc">到「题库选题」按题型、难度、知识点筛选后加入题目，或用上方「Agent 组卷」。</div>
             <div style="display: flex; gap: 8px; margin-top: 6px">
-              <button class="btn" @click="panel = 'library'"><Plus :size="14" /> 从题库添加</button>
+              <button class="btn" @click="mainTab = 'bank'"><Plus :size="14" /> 去题库选题</button>
             </div>
           </div>
 
           <template v-else>
             <div class="selected-head">
-              <div class="hint">拖动左侧手柄调整顺序。</div>
+              <div class="hint">
+                拖动左侧手柄调整顺序。已选 {{ selectedQuestions.length }} 题 · 总分 {{ totalScore }} 分
+              </div>
               <div v-if="pageCount > 1" class="hint">
                 <button class="btn btn-sm" :disabled="page === 1" @click="page--">上一页</button>
                 {{ page }} / {{ pageCount }}
@@ -534,6 +702,7 @@ async function exportWithAvailableContent() {
                   <div class="row-meta">
                     <span class="badge badge-gray">{{ q.question_type }}</span>
                     <span class="hint" style="font-size: 11px">{{ difficultyLabel(q.difficulty) }}</span>
+                    <span class="hint" style="font-size: 11px">· {{ scoreOf(q.question_type) }} 分</span>
                     <span v-if="q.knowledge.length" class="hint" style="font-size: 11px"
                       >· {{ q.knowledge.slice(0, 2).join(' / ') }}</span
                     >
@@ -604,7 +773,54 @@ async function exportWithAvailableContent() {
           </div>
 
           <div class="side-group">
+            <div class="section-title">试卷结构</div>
+            <div class="paper-stats">
+              <div>
+                <strong>{{ selectedQuestions.length }}</strong><span>题量</span>
+              </div>
+              <div>
+                <strong>{{ totalScore }}</strong><span>总分</span>
+              </div>
+              <div>
+                <strong>{{ typeGroups.length }}</strong><span>题型</span>
+              </div>
+            </div>
+            <div v-if="!typeGroups.length" class="hint">从左侧题库选题后，这里按题型汇总题量与分值。</div>
+            <div v-else class="type-structure">
+              <div v-for="group in typeGroups" :key="group.type" class="type-row">
+                <span class="type-name">{{ group.type }}</span>
+                <span class="type-count">{{ group.count }} 题 ×</span>
+                <input
+                  class="input score-input"
+                  type="number"
+                  min="0"
+                  max="200"
+                  step="1"
+                  :value="group.score"
+                  :aria-label="group.type + '每题分值'"
+                  @change="onScoreInput(group.type, $event)"
+                />
+                <span class="type-total">= {{ group.total }} 分</span>
+              </div>
+            </div>
+            <div class="hint" style="margin-top: 8px; line-height: 1.6">
+              开启下方「分题型编排」后，导出的试卷按题型分段并标注每题分值。
+            </div>
+          </div>
+
+          <div class="side-group">
             <div class="section-title">版式</div>
+            <div class="switch-row">
+              <div>
+                分题型编排
+                <div class="hint" style="margin-top: 2px">按题型分段，段首标注题量与每题分值（学科网样式）</div>
+              </div>
+              <button
+                class="switch"
+                :class="{ on: options.showScore }"
+                @click="options.showScore = !options.showScore"
+              />
+            </div>
             <div class="switch-row">
               <div>
                 包含参考答案
@@ -876,43 +1092,163 @@ async function exportWithAvailableContent() {
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
-.library-panel {
-  border-bottom: 1px solid var(--border);
-  background: #fbfcff;
-  padding: 12px 16px;
-  max-height: 260px;
-  overflow: auto;
+.quiz-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #f1f3fa;
 }
-.library-grid {
+.quiz-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.quiz-tab.active {
+  background: #fff;
+  color: var(--accent-dark);
+  box-shadow: 0 1px 3px rgba(22, 28, 45, 0.1);
+}
+.tab-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-size: 11px;
+  font-weight: 700;
+}
+.bank-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+}
+.bank-search {
+  flex: 1 1 200px;
+  min-width: 180px;
+}
+.bank-filters .select {
+  width: auto;
+  min-width: 92px;
+  max-width: 150px;
+  height: 32px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+}
+.bank-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+}
+.bank-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
+  gap: 8px;
 }
-.library-item {
+.bank-row {
   display: flex;
   align-items: center;
   gap: 9px;
   background: #fff;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 6px 9px;
+  border-radius: 10px;
+  padding: 8px;
+  transition:
+    box-shadow 0.15s,
+    border-color 0.15s;
 }
-.library-item :deep(.question-thumb) {
-  width: 40px;
-  height: 44px;
-  object-fit: contain;
-  object-position: center;
-  border-radius: 4px;
+.bank-row:hover {
+  border-color: #c9cdf5;
+  box-shadow: 0 3px 12px rgba(22, 28, 45, 0.06);
+}
+.bank-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+.paper-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.paper-stats > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
   border: 1px solid var(--border);
-  flex-shrink: 0;
+  border-radius: 8px;
+  background: #fff;
 }
-.library-text {
+.paper-stats strong {
+  font-size: 16px;
+  line-height: 1.2;
+  color: var(--text);
+}
+.paper-stats span {
+  font-size: 11px;
+  color: var(--text-3);
+}
+.type-structure {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.type-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
-  color: var(--text-2);
+}
+.type-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text-2);
+}
+.type-count {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.score-input {
+  flex: none;
+  width: 52px;
+  height: 26px;
+  padding: 2px 4px;
+  text-align: center;
+  font-size: 12px;
+}
+.type-total {
+  flex: none;
+  width: 46px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-2);
 }
 .selected-area {
   flex: 1;

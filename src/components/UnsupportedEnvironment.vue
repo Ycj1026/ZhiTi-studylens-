@@ -6,9 +6,9 @@ import { MonitorX } from 'lucide-vue-next'
   <div class="unsupported">
     <div class="unsupported-card">
       <div class="unsupported-icon"><MonitorX :size="28" /></div>
-      <h1>请在桌面端运行知题</h1>
-      <p>知题的题库、原始试卷与 AI 设置都保存在本机，需要通过桌面端访问本地文件。</p>
-      <p class="hint">请从电脑上的知题桌面版启动。</p>
+      <h1>请在桌面端运行StudyLens-desktop</h1>
+      <p>StudyLens-desktop的题库、原始试卷与 AI 设置都保存在本机，需要通过桌面端访问本地文件。</p>
+      <p class="hint">请从电脑上的StudyLens-desktop启动。</p>
     </div>
   </div>
 </template>

@@ -90,12 +90,12 @@ export function buildInstallPrompt(status: McpStatus): string {
   )
 
   return [
-    '请帮我安装并连接「知题」题库的 MCP 服务，之后所有试卷导入、切题、识别和组卷都由你完成。',
+    '请帮我安装并连接「StudyLens-desktop」题库的 MCP 服务，之后所有试卷导入、切题、识别和组卷都由你完成。',
     '',
     '一、连接信息',
     `- MCP 端点（Streamable HTTP）：${url}`,
     `- 访问令牌：${status.token}`,
-    '- 知题软件必须保持运行，服务只监听本机 127.0.0.1。',
+    '- StudyLens-desktop软件必须保持运行，服务只监听本机 127.0.0.1。',
     '',
     '二、配置片段（按你的客户端格式调整）',
     '```json',
@@ -112,6 +112,6 @@ export function buildInstallPrompt(status: McpStatus): string {
     '4. 识别要忠实于原图：题号、选项、空格按原样保留，不要统一格式。',
     '5. paper_delete / question_delete 不可恢复，执行前请先向我确认。',
     '6. 装好后先调用 library_stats 确认连接成功。',
-    '7. 组卷时使用 export_candidates 分页筛选，必要时用 question_get 核对。按题序调用 export_set_draft，用户在知题确认并保存。用 export_get_draft 查看最新草稿。'
+    '7. 组卷时使用 export_candidates 分页筛选，必要时用 question_get 核对。按题序调用 export_set_draft，用户在StudyLens-desktop确认并保存。用 export_get_draft 查看最新草稿。'
   ].join('\n')
 }

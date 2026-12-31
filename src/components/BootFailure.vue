@@ -16,7 +16,7 @@ function reload(): void {
     <div class="boot-failure-card">
       <div class="boot-failure-icon"><AlertTriangle :size="26" /></div>
       <h1>页面加载失败</h1>
-      <p>页面没有加载完成。请先关闭知题再重新打开；如果还是不行，可以清理一下应用缓存后再试。</p>
+      <p>页面没有加载完成。请先关闭StudyLens-desktop再重新打开；如果还是不行，可以清理一下应用缓存后再试。</p>
       <pre v-if="detail && showDetail" class="boot-failure-detail">{{ detail }}</pre>
       <div class="boot-failure-actions">
         <button class="btn btn-primary" @click="reload"><RotateCw :size="14" /> 重新加载</button>

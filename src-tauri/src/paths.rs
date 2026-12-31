@@ -67,6 +67,13 @@ pub fn default_data_dir(app: &AppHandle) -> PathBuf {
             if legacy.is_dir() {
                 return legacy;
             }
+            // 2.8.0 起安装目录从 zhiti 改为 StudyLens-desktop：旧安装目录里的题库继续沿用，避免升级后丢数据
+            if let Some(programs) = parent.parent() {
+                let previous_install = programs.join("zhiti").join(DATA_DIR_NAME);
+                if previous_install.join(DB_FILE).is_file() {
+                    return previous_install;
+                }
+            }
             return parent.join(DATA_DIR_NAME);
         }
     }

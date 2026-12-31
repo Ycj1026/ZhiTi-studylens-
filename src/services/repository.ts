@@ -59,7 +59,7 @@ export interface Repository {
 
 function assertDesktop(): void {
   if (!isTauri()) {
-    throw new Error('请从电脑上的知题桌面版启动')
+    throw new Error('请从电脑上的StudyLens-desktop启动')
   }
 }
 

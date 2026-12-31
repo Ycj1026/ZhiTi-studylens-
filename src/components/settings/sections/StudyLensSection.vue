@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { CloudDownload, CloudUpload, Download, Loader2, LogIn, LogOut, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { CloudDownload, CloudUpload, Download, Loader2, RefreshCw, Trash2 } from 'lucide-vue-next'
 import AppModal from '../../AppModal.vue'
 import { refreshStore, state } from '../../../store'
 import { repository } from '../../../services/repository'
@@ -8,21 +8,19 @@ import { toast } from '../../../composables/toast'
 import {
   fetchCatalog,
   importSharedSubject,
-  loginStudyLens,
-  logoutStudyLens,
   onStudyLensProgress,
   pullCloud,
   pushCloud,
   removeSharedSubject,
   type SharedSubjectMeta,
-  type StudyLensAccount,
   type StudyLensCatalog
 } from '../../../studylens/api'
+import { studyLensAccount } from '../../../studylens/account'
 
 /**
  * 设置弹窗「StudyLens」分区：
- * - 共享题库：浏览 StudyLens 共享题库（按年段/科目），一键导入/增量同步到知题本地题库；
- * - 账号：复用 StudyLens 账号，登录后可在多台电脑间同步共享题库订阅清单。
+ * - 共享题库：浏览 StudyLens 共享题库（按年段/科目），一键导入/增量同步到StudyLens-desktop本地题库；
+ * - 云端同步：账号登录在设置弹窗顶部完成，登录后可在多台电脑间同步共享题库订阅清单。
  */
 
 interface SubjectGroup {
@@ -39,15 +37,10 @@ const catalog = ref<StudyLensCatalog | null>(null)
 const catalogError = ref('')
 const loadingCatalog = ref(false)
 const metas = ref<Record<string, SharedSubjectMeta>>({})
-const account = ref<StudyLensAccount | null>(null)
 const busyKey = ref('')
 const progress = ref<{ current: number; total: number; message: string } | null>(null)
 const syncing = ref(false)
 
-const loginUser = ref('')
-const loginPass = ref('')
-const loggingIn = ref(false)
-const loginError = ref('')
 const pendingRemove = ref<SubjectGroup | null>(null)
 
 const subjects = computed<SubjectGroup[]>(() => {
@@ -105,14 +98,6 @@ async function loadMeta(): Promise<void> {
   }
 }
 
-async function loadAccount(): Promise<void> {
-  try {
-    account.value = (await repository.getSetting<StudyLensAccount>('studylens_account')) ?? null
-  } catch {
-    account.value = null
-  }
-}
-
 async function loadCatalog(force = false): Promise<void> {
   if (loadingCatalog.value) return
   if (catalog.value && !force) return
@@ -162,36 +147,6 @@ async function confirmRemove(): Promise<void> {
     toast('移除失败：' + ((error as Error).message || '未知错误'), 'error', 4600)
   } finally {
     busyKey.value = ''
-  }
-}
-
-async function doLogin(): Promise<void> {
-  if (loggingIn.value) return
-  loginError.value = ''
-  if (!loginUser.value.trim() || !loginPass.value) {
-    loginError.value = '请输入 StudyLens 用户名和密码'
-    return
-  }
-  loggingIn.value = true
-  try {
-    const result = await loginStudyLens(loginUser.value.trim(), loginPass.value)
-    loginPass.value = ''
-    await loadAccount()
-    toast(`已登录 StudyLens：${result.username}`, 'success', 3000)
-  } catch (error) {
-    loginError.value = (error as Error).message || '登录失败'
-  } finally {
-    loggingIn.value = false
-  }
-}
-
-async function doLogout(): Promise<void> {
-  try {
-    await logoutStudyLens()
-    await loadAccount()
-    toast('已退出 StudyLens 账号', 'success', 2400)
-  } catch (error) {
-    toast('退出失败：' + ((error as Error).message || '未知错误'), 'error', 4200)
   }
 }
 
@@ -250,7 +205,7 @@ onMounted(async () => {
   unlisten = await onStudyLensProgress((event) => {
     progress.value = { current: event.current, total: event.total, message: event.message }
   })
-  await Promise.all([loadMeta(), loadAccount(), loadCatalog()])
+  await Promise.all([loadMeta(), loadCatalog()])
 })
 
 onBeforeUnmount(() => {
@@ -264,7 +219,8 @@ const questionTotal = computed(() => state.questions.length)
 <template>
   <div class="section">
     <p class="hint">
-      接入 StudyLens 共享题库与账号：把共享题库按年段 / 科目导入知题本地题库，导入后可直接筛选、组卷与导出。
+      接入 StudyLens 共享题库与账号：把共享题库按年段 /
+      科目导入StudyLens-desktop本地题库，导入后可直接筛选、组卷与导出。
     </p>
 
     <div class="sl-head">
@@ -327,51 +283,23 @@ const questionTotal = computed(() => state.questions.length)
 
     <div class="sl-head account-head">
       <div>
-        <div class="row-title">StudyLens 账号</div>
-        <div class="hint">使用 StudyLens 手机端的同一账号，多台电脑间同步共享题库订阅</div>
-      </div>
-    </div>
-
-    <div v-if="account" class="account-box">
-      <div class="account-line">
-        <span class="account-name">已登录：{{ account.username }}</span>
-        <div class="row-actions">
-          <button class="btn btn-sm" :disabled="syncing" @click="cloudPush">
-            <Loader2 v-if="syncing" :size="13" class="spin" />
-            <CloudUpload v-else :size="13" />
-            同步到云端
-          </button>
-          <button class="btn btn-sm" :disabled="syncing" @click="cloudPull">
-            <CloudDownload :size="13" /> 从云端恢复
-          </button>
-          <button class="btn btn-ghost btn-sm" :disabled="syncing" @click="doLogout"><LogOut :size="13" /> 退出</button>
+        <div class="row-title">云端同步</div>
+        <div class="hint">
+          当前账号：{{ studyLensAccount?.username || '未登录' }} · 同步共享题库订阅清单到 StudyLens
+          云端，换电脑可一键恢复
         </div>
       </div>
+      <div class="row-actions">
+        <button class="btn btn-sm" :disabled="syncing || !studyLensAccount" @click="cloudPush">
+          <Loader2 v-if="syncing" :size="13" class="spin" />
+          <CloudUpload v-else :size="13" />
+          同步到云端
+        </button>
+        <button class="btn btn-sm" :disabled="syncing || !studyLensAccount" @click="cloudPull">
+          <CloudDownload :size="13" /> 从云端恢复
+        </button>
+      </div>
     </div>
-    <div v-else class="login-box">
-      <input
-        v-model="loginUser"
-        class="input"
-        type="text"
-        autocomplete="username"
-        placeholder="StudyLens 用户名"
-        @keyup.enter="doLogin"
-      />
-      <input
-        v-model="loginPass"
-        class="input"
-        type="password"
-        autocomplete="current-password"
-        placeholder="密码"
-        @keyup.enter="doLogin"
-      />
-      <button class="btn btn-primary btn-sm" :disabled="loggingIn" @click="doLogin">
-        <Loader2 v-if="loggingIn" :size="13" class="spin" />
-        <LogIn v-else :size="13" />
-        登录
-      </button>
-    </div>
-    <div v-if="loginError" class="error-line">{{ loginError }}</div>
 
     <div class="tips-block">
       <div class="row-title">说明</div>
@@ -381,13 +309,15 @@ const questionTotal = computed(() => state.questions.length)
           科目」试卷，可在题库里筛选与导出。
         </li>
         <li>重复点击「增量同步」只更新已有题目，不会产生重复题；移除只删除本地导入，不影响云端共享题库。</li>
-        <li>账号登录只校验 StudyLens 账号库；同步内容是共享题库订阅清单，不包含 API 密钥与本地题目。</li>
+        <li>
+          账号登录在设置页顶部完成，只校验 StudyLens 账号库；同步内容是共享题库订阅清单，不包含 API 密钥与本地题目。
+        </li>
       </ul>
     </div>
 
     <AppModal v-if="pendingRemove" title="移除共享题库导入？" :z-index="1100" @close="pendingRemove = null">
       <template #description>
-        将删除「{{ pendingRemove.grade }} · {{ pendingRemove.subject }}」在知题本地的
+        将删除「{{ pendingRemove.grade }} · {{ pendingRemove.subject }}」在StudyLens-desktop本地的
         {{ formatCount(pendingRemove.count) }} 道题。
       </template>
       <div class="hint">云端共享题库不受影响，之后可以再次导入。</div>
@@ -528,38 +458,6 @@ const questionTotal = computed(() => state.questions.length)
   gap: 6px;
   font-size: 12px;
   color: var(--zt-label-tertiary);
-}
-
-.account-box,
-.login-box {
-  margin-top: 10px;
-  padding: 12px;
-  border: var(--zt-hairline) solid var(--zt-border-l2);
-  border-radius: var(--zt-radius-md);
-}
-
-.login-box {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.login-box .input {
-  flex: 1;
-  min-width: 0;
-}
-
-.account-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.account-name {
-  font-size: 13px;
-  color: var(--zt-label-primary);
 }
 
 .tips-block {

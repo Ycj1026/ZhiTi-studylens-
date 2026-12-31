@@ -54,7 +54,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <AppModal title="欢迎使用知题" :width="760" :z-index="1200" @close="confirmSkip = true">
+  <AppModal title="欢迎使用StudyLens-desktop" :width="760" :z-index="1200" @close="confirmSkip = true">
     <template #description>选择一种使用方式，随时可以在设置里调整。</template>
 
     <div class="cards">
@@ -73,7 +73,9 @@ onMounted(async () => {
       <div class="card">
         <div class="card-icon"><Sparkles :size="18" /></div>
         <div class="card-title">添加模型厂商</div>
-        <div class="card-text">配置你自己的模型接口与密钥，在知题里手动框选切题，由知题调用模型识别题目与答案。</div>
+        <div class="card-text">
+          配置你自己的模型接口与密钥，在StudyLens-desktop里手动框选切题，由StudyLens-desktop调用模型识别题目与答案。
+        </div>
         <div class="card-actions">
           <button class="btn btn-primary btn-sm" @click="openSettings('models')">添加模型厂商</button>
         </div>

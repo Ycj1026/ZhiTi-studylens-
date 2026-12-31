@@ -80,7 +80,7 @@ it('收到草稿不覆盖已有选题，用户应用后保留题序和试卷信�
   expect(w.findAll('.row-text').map((n) => n.text())).toEqual(['题3', '题1'])
   expect(w.get('.format-card.active').text()).toContain('ZIP')
   expect(w.get<HTMLInputElement>('[placeholder="导出文件中的标题"]').element.value).toBe(draft.title)
-  expect(w.findAll('.switch.on')).toHaveLength(2)
+  expect(w.findAll('.switch.on')).toHaveLength(3)
   w.unmount()
 })
 it('响应 Agent 再次提交，阻止使用已删除的题目', async () => {

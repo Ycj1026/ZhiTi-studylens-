@@ -1,6 +1,6 @@
 // pdf-lib / jszip 体积大且只在对应格式导出时用到：
 // 在各自分支内动态 import，避免进入导出页就一次性加载重库
-import { difficultyLabel, type ExportOptions, type Question } from '../types'
+import { difficultyLabel, type ExportOptions, type ExportSection, type Question } from '../types'
 import { createTextCanvas, dataUrlToBytes, loadImage, mimeOf, sanitizeFileName } from './image'
 import { repository } from '../services/repository'
 
@@ -101,6 +101,48 @@ function drawPageHeader(
   }
 }
 
+const CN_SECTION_NUMBERS = [
+  '一',
+  '二',
+  '三',
+  '四',
+  '五',
+  '六',
+  '七',
+  '八',
+  '九',
+  '十',
+  '十一',
+  '十二',
+  '十三',
+  '十四',
+  '十五'
+]
+
+/** 试卷的分题型段标题：一、单选题（共 5 题，每题 3 分，共 15 分） */
+export function sectionHeadingTitle(index: number, section: ExportSection): string {
+  const prefix = CN_SECTION_NUMBERS[index] ?? String(index + 1)
+  const total = section.count * section.score
+  return `${prefix}、${section.type}（共 ${section.count} 题，每题 ${section.score} 分，共 ${total} 分）`
+}
+
+function drawSectionHeading(page: PageState, margin: number, contentW: number, title: string): void {
+  const fontFamily = '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif'
+  const canvas = createTextCanvas({
+    text: title,
+    width: contentW,
+    fontSize: ptToPx(13),
+    lineHeight: ptToPx(19),
+    bold: true,
+    color: '#0f172a',
+    align: 'left',
+    family: fontFamily
+  })
+  page.ctx.drawImage(canvas, margin, page.y)
+  page.y += canvas.height + ptToPx(4)
+  page.hasContent = true
+}
+
 /** 按目标宽度等比缩放原题图，作为渲染失败时的兜底 */
 function imageToCanvas(image: HTMLImageElement, targetWidth: number): HTMLCanvasElement {
   const width = Math.max(1, Math.round(Math.min(targetWidth, image.naturalWidth)))
@@ -186,11 +228,14 @@ export async function exportPdf(
   const { PDFDocument } = await import('pdf-lib')
   const pdf = await PDFDocument.create()
   pdf.setTitle(options.title || '试卷')
-  pdf.setCreator('知题')
-  pdf.setProducer('知题')
+  pdf.setCreator('StudyLens-desktop')
+  pdf.setProducer('StudyLens-desktop')
   const warnings: string[] = []
   let current = createPage(pageW, pageH, margin)
   drawPageHeader(current, pageW, margin, contentW, options)
+  let lastType = ''
+  let sectionIndex = -1
+  const sectionOf = (type: string): ExportSection | undefined => options.sections?.find((item) => item.type === type)
 
   async function flushPage(): Promise<void> {
     if (!current.hasContent) return
@@ -211,6 +256,22 @@ export async function exportPdf(
     }
     if (block.fallback) {
       warnings.push(`第 ${i + 1} 题未能按题目文档排版（${block.reason}），已改用题目原图，版式与题目文档不一致`)
+    }
+
+    // 分题型编排：题型切换时另起一页并绘制段标题
+    if (options.showScore && question.question_type !== lastType) {
+      lastType = question.question_type
+      sectionIndex += 1
+      if (current.hasContent) {
+        await flushPage()
+        current = createPage(pageW, pageH, margin)
+      }
+      const section = sectionOf(question.question_type)
+      const title = section
+        ? sectionHeadingTitle(sectionIndex, section)
+        : sectionHeadingTitle(sectionIndex, { type: question.question_type, count: 0, score: 0 })
+      // 没有段信息时只画「一、题型」，不显示 0 题 / 0 分
+      drawSectionHeading(current, margin, contentW, section ? title : title.split('（')[0])
     }
 
     const height = block.canvas.height
@@ -292,18 +353,21 @@ export async function exportZip(
         : 'jpg'
     const fileName = `题目${String(i + 1).padStart(2, '0')}.${ext}`
     zip.file(fileName, dataUrlToBytes(question.image), { compression: 'STORE' })
+    const score = options.typeScores?.[question.question_type]
     manifest.push({
       index: i + 1,
       image: fileName,
       question_type: question.question_type,
       difficulty: question.difficulty,
       knowledge: question.knowledge,
+      score: typeof score === 'number' ? score : undefined,
+      section: options.sections?.findIndex((item) => item.type === question.question_type) ?? -1,
       text: question.text,
       answer: options.showAnswer ? question.answer : '',
       analysis: question.analysis
     })
     lines.push(
-      `第 ${i + 1} 题【${question.question_type}｜${difficultyLabel(question.difficulty)}】${question.knowledge.length ? '｜' + question.knowledge.join('、') : ''}`
+      `第 ${i + 1} 题【${question.question_type}｜${difficultyLabel(question.difficulty)}${typeof score === 'number' ? `｜${score}分` : ''}】${question.knowledge.length ? '｜' + question.knowledge.join('、') : ''}`
     )
     lines.push(question.text || '（暂无题干文字）')
     if (options.showAnswer) lines.push(`答案：${question.answer || '（未填写）'}`)

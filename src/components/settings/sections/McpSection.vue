@@ -90,13 +90,14 @@ onMounted(() => {
 <template>
   <div class="section">
     <p class="hint">
-      开启后，你的 agent 可以直接读写本机题库：导入试卷、切题、写入识别结果。识别由 agent 自己完成，知题只负责落盘。
+      开启后，你的 agent 可以直接读写本机题库：导入试卷、切题、写入识别结果。识别由 agent
+      自己完成，StudyLens-desktop只负责落盘。
     </p>
 
     <div class="row">
       <div class="row-main">
         <div class="row-title">MCP 服务</div>
-        <div class="hint">仅监听本机 127.0.0.1，需保持知题运行</div>
+        <div class="hint">仅监听本机 127.0.0.1，需保持StudyLens-desktop运行</div>
       </div>
       <div class="row-actions">
         <span class="state" :class="{ on: status?.running }">{{ stateText }}</span>

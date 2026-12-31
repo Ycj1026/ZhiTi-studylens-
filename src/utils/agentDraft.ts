@@ -36,7 +36,7 @@ export function buildDraftPrompt(
   showNumber: boolean
 ) {
   return [
-    '请用知题 MCP 从现有题库组卷。只选题并提交草稿，不修改或删除题库内容。',
+    '请用StudyLens-desktop MCP 从现有题库组卷。只选题并提交草稿，不修改或删除题库内容。',
     '组卷要求：' + request.trim(),
     ids.length
       ? '只从以下题号中选题，检索时传入 questionIds，每批最多 1000 个：' + ids.join(', ')
@@ -46,6 +46,6 @@ export function buildDraftPrompt(
     '若题量不足，请说明缺口，不要虚构题号或重复选题。',
     '按最终顺序将已有题号填入 questionIds，调用 export_set_draft 提交 1–1000 道题，附 title、subtitle，采用以下导出选项：' +
       JSON.stringify({ format, showAnswer, showNumber }),
-    '请告知草稿题量和缺失项，我会在知题中确认并保存。'
+    '请告知草稿题量和缺失项，我会在StudyLens-desktop中确认并保存。'
   ].join('\n')
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Database, Info, Library, Plug, Sparkles, X } from 'lucide-vue-next'
+import { Database, Info, Library, Loader2, LogIn, LogOut, Plug, Sparkles, User, X } from 'lucide-vue-next'
 import AiModelsSection from './AiModelsSection.vue'
 import DataSection from './sections/DataSection.vue'
 import McpSection from './sections/McpSection.vue'
@@ -9,6 +9,14 @@ import StudyLensSection from './sections/StudyLensSection.vue'
 import AboutSection from './sections/AboutSection.vue'
 import { ui } from '../../store'
 import { isTopOverlay, popOverlay, pushOverlay } from '../../utils/dom'
+import { toast } from '../../composables/toast'
+import {
+  loadStudyLensAccount,
+  loginStudyLensAccount,
+  logoutStudyLensAccount,
+  studyLensAccount,
+  studyLensAccountLoaded
+} from '../../studylens/account'
 
 /**
  * 设置弹窗：全屏遮罩 + 824×800 面板，左侧分区导航、右侧内容各自滚动。
@@ -27,6 +35,39 @@ const sections: { key: SectionKey; label: string; icon: typeof Sparkles }[] = [
 
 const active = ref<SectionKey>(ui.settingsSection)
 const panelRef = ref<HTMLElement>()
+const loginUser = ref('')
+const loginPass = ref('')
+const loggingIn = ref(false)
+const loginError = ref('')
+
+async function doLogin(): Promise<void> {
+  if (loggingIn.value) return
+  loginError.value = ''
+  if (!loginUser.value.trim() || !loginPass.value) {
+    loginError.value = '请输入 StudyLens 用户名和密码'
+    return
+  }
+  loggingIn.value = true
+  try {
+    const account = await loginStudyLensAccount(loginUser.value.trim(), loginPass.value)
+    loginPass.value = ''
+    toast(`已登录 StudyLens：${account.username}`, 'success', 2600)
+  } catch (error) {
+    loginError.value = (error as Error).message || '登录失败'
+  } finally {
+    loggingIn.value = false
+  }
+}
+
+async function doLogout(): Promise<void> {
+  try {
+    await logoutStudyLensAccount()
+    loginPass.value = ''
+    toast('已退出 StudyLens 账号', 'success', 2200)
+  } catch (error) {
+    toast('退出失败：' + ((error as Error).message || '未知错误'), 'error', 4200)
+  }
+}
 const router = useRouter()
 const token = Symbol('settings')
 let restoreTarget: HTMLElement | null = null
@@ -58,6 +99,8 @@ watch(
   async (open) => {
     if (open) {
       active.value = ui.settingsSection
+      loginError.value = ''
+      void loadStudyLensAccount()
       restoreTarget = document.activeElement as HTMLElement | null
       lockScroll()
       pushOverlay(token)
@@ -99,6 +142,25 @@ onBeforeUnmount(() => {
         </div>
 
         <nav class="settings-nav">
+          <div class="account-chip" :class="{ off: !studyLensAccount }">
+            <div class="account-avatar">
+              <User :size="15" />
+            </div>
+            <div class="account-meta">
+              <div class="account-name">{{ studyLensAccount ? studyLensAccount.username : '未登录' }}</div>
+              <div class="account-sub">{{ studyLensAccount ? 'StudyLens 账号' : '请先登录 StudyLens' }}</div>
+            </div>
+            <button
+              v-if="studyLensAccount"
+              class="account-logout"
+              type="button"
+              title="退出登录"
+              aria-label="退出登录"
+              @click="doLogout"
+            >
+              <LogOut :size="14" />
+            </button>
+          </div>
           <div class="settings-nav-list">
             <button
               v-for="section in sections"
@@ -115,11 +177,45 @@ onBeforeUnmount(() => {
         </nav>
 
         <div class="settings-options">
-          <AiModelsSection v-if="active === 'models'" />
-          <DataSection v-else-if="active === 'data'" @cleared="onDataCleared" />
-          <StudyLensSection v-else-if="active === 'studylens'" />
-          <McpSection v-else-if="active === 'mcp'" />
-          <AboutSection v-else />
+          <div v-if="!studyLensAccountLoaded" class="login-gate loading">
+            <Loader2 :size="16" class="spin" /> 正在检查登录状态…
+          </div>
+          <div v-else-if="!studyLensAccount" class="login-gate">
+            <div class="login-gate-icon"><LogIn :size="22" /></div>
+            <div class="login-gate-title">请先登录 StudyLens 账号</div>
+            <div class="login-gate-desc">登录后即可使用同步、共享题库与全部设置。账号与 StudyLens 手机端通用。</div>
+            <div class="login-gate-form">
+              <input
+                v-model="loginUser"
+                class="input"
+                type="text"
+                autocomplete="username"
+                placeholder="StudyLens 用户名"
+                @keyup.enter="doLogin"
+              />
+              <input
+                v-model="loginPass"
+                class="input"
+                type="password"
+                autocomplete="current-password"
+                placeholder="密码"
+                @keyup.enter="doLogin"
+              />
+              <button class="btn btn-primary" :disabled="loggingIn" @click="doLogin">
+                <Loader2 v-if="loggingIn" :size="14" class="spin" />
+                <LogIn v-else :size="14" />
+                登录
+              </button>
+            </div>
+            <div v-if="loginError" class="login-gate-error">{{ loginError }}</div>
+          </div>
+          <template v-else>
+            <AiModelsSection v-if="active === 'models'" />
+            <DataSection v-else-if="active === 'data'" @cleared="onDataCleared" />
+            <StudyLensSection v-else-if="active === 'studylens'" />
+            <McpSection v-else-if="active === 'mcp'" />
+            <AboutSection v-else />
+          </template>
         </div>
       </div>
     </div>
@@ -226,6 +322,133 @@ onBeforeUnmount(() => {
   gap: 4px;
   min-height: 0;
   overflow-y: auto;
+}
+
+.account-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: var(--zt-hairline) solid var(--zt-border-l2);
+  border-radius: var(--zt-radius-md);
+  background: var(--zt-bg-layer-2);
+}
+
+.account-chip.off {
+  border-style: dashed;
+}
+
+.account-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--zt-sidebar-nav-item-active);
+  color: var(--zt-label-secondary);
+}
+
+.account-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.account-name {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--zt-label-primary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.account-sub {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--zt-label-tertiary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.account-logout {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--zt-radius-sm);
+  background: transparent;
+  color: var(--zt-label-secondary);
+  transition: background var(--zt-transition-fast);
+}
+
+.account-logout:hover {
+  background: var(--zt-interactive-bg-hover);
+  color: var(--zt-label-primary);
+}
+
+.login-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: 56px auto 0;
+  max-width: 360px;
+  text-align: center;
+}
+
+.login-gate.loading {
+  flex-direction: row;
+  justify-content: center;
+  margin-top: 80px;
+  font-size: 12px;
+  color: var(--zt-label-tertiary);
+}
+
+.login-gate-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--zt-sidebar-nav-item-active);
+  color: var(--zt-state-business-primary);
+}
+
+.login-gate-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--zt-label-primary);
+}
+
+.login-gate-desc {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--zt-label-tertiary);
+}
+
+.login-gate-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.login-gate-error {
+  font-size: 12px;
+  color: var(--zt-state-error);
+}
+
+.spin {
+  animation: spin 0.8s linear infinite;
 }
 
 .nav-cell {

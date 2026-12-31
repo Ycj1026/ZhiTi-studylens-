@@ -181,9 +181,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="!state.ready" class="boot-screen">
-    <img class="brand-mark" :src="logoUrl" alt="知题" style="width: 46px; height: 46px" />
+    <img class="brand-mark" :src="logoUrl" alt="StudyLens-desktop" style="width: 46px; height: 46px" />
     <div>
-      <div style="font-size: 16px; font-weight: 650">知题 · AI 智能题库</div>
+      <div style="font-size: 16px; font-weight: 650">StudyLens-desktop · AI 智能题库</div>
       <div class="hint" style="margin-top: 4px">{{ bootError || bootStatus }}</div>
     </div>
   </div>
@@ -191,9 +191,9 @@ onBeforeUnmount(() => {
   <div v-else class="app-shell">
     <aside class="sidebar">
       <div class="sidebar-brand" title="返回试卷库" @click="backToPapers">
-        <img class="brand-mark" :src="logoUrl" alt="知题" style="width: 30px; height: 30px" />
+        <img class="brand-mark" :src="logoUrl" alt="StudyLens-desktop" style="width: 30px; height: 30px" />
         <div>
-          <div class="brand-name">知题</div>
+          <div class="brand-name">StudyLens-desktop</div>
           <div class="brand-sub">AI 智能题库</div>
         </div>
       </div>
