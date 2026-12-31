@@ -40,6 +40,13 @@ const loginPass = ref('')
 const loggingIn = ref(false)
 const loginError = ref('')
 
+/** Tauri 后端返回的是字符串错误，不是 Error 实例 */
+function errorText(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message
+  if (typeof error === 'string' && error.trim()) return error.trim()
+  return fallback
+}
+
 async function doLogin(): Promise<void> {
   if (loggingIn.value) return
   loginError.value = ''
@@ -53,7 +60,7 @@ async function doLogin(): Promise<void> {
     loginPass.value = ''
     toast(`已登录 StudyLens：${account.username}`, 'success', 2600)
   } catch (error) {
-    loginError.value = (error as Error).message || '登录失败'
+    loginError.value = errorText(error, '登录失败')
   } finally {
     loggingIn.value = false
   }
@@ -65,7 +72,7 @@ async function doLogout(): Promise<void> {
     loginPass.value = ''
     toast('已退出 StudyLens 账号', 'success', 2200)
   } catch (error) {
-    toast('退出失败：' + ((error as Error).message || '未知错误'), 'error', 4200)
+    toast('退出失败：' + errorText(error, '未知错误'), 'error', 4200)
   }
 }
 const router = useRouter()

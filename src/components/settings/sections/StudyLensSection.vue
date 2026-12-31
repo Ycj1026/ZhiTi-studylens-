@@ -43,6 +43,13 @@ const syncing = ref(false)
 
 const pendingRemove = ref<SubjectGroup | null>(null)
 
+/** Tauri 后端返回的是字符串错误，不是 Error 实例 */
+function errorText(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message
+  if (typeof error === 'string' && error.trim()) return error.trim()
+  return fallback
+}
+
 const subjects = computed<SubjectGroup[]>(() => {
   const map = new Map<string, SubjectGroup>()
   for (const chunk of catalog.value?.chunks ?? []) {
@@ -106,7 +113,7 @@ async function loadCatalog(force = false): Promise<void> {
   try {
     catalog.value = await fetchCatalog()
   } catch (error) {
-    catalogError.value = (error as Error).message || '读取共享题库目录失败'
+    catalogError.value = errorText(error, '读取共享题库目录失败')
   } finally {
     loadingCatalog.value = false
   }
@@ -126,7 +133,7 @@ async function syncSubject(group: SubjectGroup): Promise<void> {
       4200
     )
   } catch (error) {
-    toast('同步共享题库失败：' + ((error as Error).message || '未知错误'), 'error', 5200)
+    toast('同步共享题库失败：' + errorText(error, '未知错误'), 'error', 5200)
   } finally {
     busyKey.value = ''
     progress.value = null
@@ -144,7 +151,7 @@ async function confirmRemove(): Promise<void> {
     await refreshStore()
     toast(`已移除「${target.grade} · ${target.subject}」的本地导入`, 'success', 3200)
   } catch (error) {
-    toast('移除失败：' + ((error as Error).message || '未知错误'), 'error', 4600)
+    toast('移除失败：' + errorText(error, '未知错误'), 'error', 4600)
   } finally {
     busyKey.value = ''
   }
@@ -158,7 +165,7 @@ async function cloudPush(): Promise<void> {
     const result = await pushCloud({ sharedSubjects: metas.value })
     toast(`已同步到云端（${formatTime(result.updated_at)}）`, 'success', 3200)
   } catch (error) {
-    toast('上传同步失败：' + ((error as Error).message || '未知错误'), 'error', 4800)
+    toast('上传同步失败：' + errorText(error, '未知错误'), 'error', 4800)
   } finally {
     syncing.value = false
   }
@@ -194,7 +201,7 @@ async function cloudPull(): Promise<void> {
       3800
     )
   } catch (error) {
-    toast('从云端恢复失败：' + ((error as Error).message || '未知错误'), 'error', 4800)
+    toast('从云端恢复失败：' + errorText(error, '未知错误'), 'error', 4800)
   } finally {
     syncing.value = false
     progress.value = null
