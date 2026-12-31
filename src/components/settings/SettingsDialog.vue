@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Database, Info, Plug, Sparkles, X } from 'lucide-vue-next'
+import { Database, Info, Library, Plug, Sparkles, X } from 'lucide-vue-next'
 import AiModelsSection from './AiModelsSection.vue'
 import DataSection from './sections/DataSection.vue'
 import McpSection from './sections/McpSection.vue'
+import StudyLensSection from './sections/StudyLensSection.vue'
 import AboutSection from './sections/AboutSection.vue'
 import { ui } from '../../store'
 import { isTopOverlay, popOverlay, pushOverlay } from '../../utils/dom'
@@ -14,11 +15,12 @@ import { isTopOverlay, popOverlay, pushOverlay } from '../../utils/dom'
  * 结构对齐 DeepSeek Harness 的 SettingsRoot（title/header + nav/options 网格）。
  */
 
-type SectionKey = 'models' | 'data' | 'mcp' | 'about'
+type SectionKey = 'models' | 'data' | 'studylens' | 'mcp' | 'about'
 
 const sections: { key: SectionKey; label: string; icon: typeof Sparkles }[] = [
   { key: 'models', label: '模型', icon: Sparkles },
   { key: 'data', label: '本地数据', icon: Database },
+  { key: 'studylens', label: 'StudyLens', icon: Library },
   { key: 'mcp', label: 'MCP 使用说明', icon: Plug },
   { key: 'about', label: '关于', icon: Info }
 ]
@@ -115,6 +117,7 @@ onBeforeUnmount(() => {
         <div class="settings-options">
           <AiModelsSection v-if="active === 'models'" />
           <DataSection v-else-if="active === 'data'" @cleared="onDataCleared" />
+          <StudyLensSection v-else-if="active === 'studylens'" />
           <McpSection v-else-if="active === 'mcp'" />
           <AboutSection v-else />
         </div>

@@ -8,6 +8,7 @@ import {
   Eye,
   FileText,
   Filter,
+  Library,
   Loader2,
   RotateCcw,
   Search,
@@ -401,6 +402,11 @@ function selectAllVisible() {
   filtered.value.forEach((q) => ids.add(q.id))
   ui.exportIds = Array.from(ids)
   toast(`已选中 ${ui.exportIds.length} 道题`, 'success', 1800)
+}
+
+function openSharedBank(): void {
+  ui.settingsSection = 'studylens'
+  ui.settingsOpen = true
 }
 
 function goExport() {
@@ -1065,6 +1071,9 @@ onBeforeUnmount(() => {
 
           <div class="toolbar-spacer" />
 
+          <button v-if="!activePending" class="btn btn-sm" @click="openSharedBank">
+            <Library :size="13" /> 共享题库
+          </button>
           <button v-if="!activePending" class="btn btn-sm" @click="goExport">组卷导出 <ArrowRight :size="13" /></button>
           <button v-if="batchLayout.running" class="btn btn-ghost btn-sm" @click="requestStopBatchRecognition">
             <X :size="12" /> 停止

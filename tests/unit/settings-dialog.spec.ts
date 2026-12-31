@@ -21,6 +21,7 @@ vi.mock('../../src/store', () => ({
   state: hoisted.state,
   ui: hoisted.ui,
   reloadStore: vi.fn(async () => {}),
+  refreshStore: vi.fn(async () => {}),
   security: { keyStorage: 'none' },
   aiCredentialMask: () => null,
   aiKeyFor: () => '',
@@ -33,7 +34,11 @@ vi.mock('../../src/store', () => ({
 }))
 
 vi.mock('../../src/services/repository', () => ({
-  repository: { mediaGc: vi.fn(async () => ({ removed: 0, bytes: 0 })), clearLibrary: vi.fn(async () => {}) }
+  repository: {
+    mediaGc: vi.fn(async () => ({ removed: 0, bytes: 0 })),
+    clearLibrary: vi.fn(async () => {}),
+    getSetting: vi.fn(async () => undefined)
+  }
 }))
 
 vi.mock('../../src/utils/storage', () => ({
@@ -71,6 +76,24 @@ vi.mock('../../src/utils/mcp', () => ({
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
 
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(async () => () => {})
+}))
+
+vi.mock('../../src/studylens/api', () => ({
+  fetchCatalog: vi.fn(async () => ({
+    total: 2,
+    chunks: [{ path: 'a.json', grade: '未分年级', subject: '物理', part: 1, parts: 1, count: 2, bytes: 2048 }]
+  })),
+  importSharedSubject: vi.fn(),
+  removeSharedSubject: vi.fn(),
+  loginStudyLens: vi.fn(),
+  logoutStudyLens: vi.fn(),
+  pushCloud: vi.fn(),
+  pullCloud: vi.fn(),
+  onStudyLensProgress: vi.fn(async () => () => {})
+}))
+
 import SettingsDialog from '../../src/components/settings/SettingsDialog.vue'
 import { normalizeAiSettings } from '../../src/ai'
 
@@ -80,10 +103,10 @@ function mountSettings() {
 }
 
 describe('设置弹窗分区导航', () => {
-  it('默认显示模型分区，左侧提供四个导航项', () => {
+  it('默认显示模型分区，左侧提供五个导航项', () => {
     const wrapper = mountSettings()
     const navLabels = wrapper.findAll('.nav-cell').map((item) => item.text())
-    expect(navLabels).toEqual(['模型', '本地数据', 'MCP 使用说明', '关于'])
+    expect(navLabels).toEqual(['模型', '本地数据', 'StudyLens', 'MCP 使用说明', '关于'])
     expect(wrapper.findAll('.nav-cell')[0].classes()).toContain('active')
     expect(wrapper.text()).toContain('默认模型')
     expect(wrapper.text()).toContain('添加模型提供商')
@@ -99,9 +122,18 @@ describe('设置弹窗分区导航', () => {
     expect(wrapper.text()).not.toContain('添加模型提供商')
   })
 
-  it('切换到 MCP 分区并显示端点与工具清单', async () => {
+  it('切换到 StudyLens 分区并显示共享题库', async () => {
     const wrapper = mountSettings()
     await wrapper.findAll('.nav-cell')[2].trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('共享题库')
+    expect(wrapper.text()).toContain('未分年级 · 物理')
+    expect(wrapper.text()).toContain('StudyLens 账号')
+  })
+
+  it('切换到 MCP 分区并显示端点与工具清单', async () => {
+    const wrapper = mountSettings()
+    await wrapper.findAll('.nav-cell')[3].trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('http://127.0.0.1:39217/mcp')
     expect(wrapper.text()).toContain('paper_list')
@@ -110,7 +142,7 @@ describe('设置弹窗分区导航', () => {
 
   it('切换到关于分区并显示版本信息', async () => {
     const wrapper = mountSettings()
-    await wrapper.findAll('.nav-cell')[3].trigger('click')
+    await wrapper.findAll('.nav-cell')[4].trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('应用标识')
     expect(wrapper.text()).toContain('com.studysi.zhiti')

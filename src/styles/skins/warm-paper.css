@@ -1,0 +1,149 @@
+/* 皮肤：暖纸赤陶（学习自开源项目「刷了个题」ShuaLeGeTi 的默认风格）
+   羊皮纸画布 + 象牙白卡片 + 赤陶主色 + 墨绿/暗红语义色，标题用衬线字体，
+   卡片大圆角（20px）与暖调细描边，整体像一本摊开的习题册。 */
+
+body[data-skin='warm-paper'] {
+  /* 背景层级 */
+  --zt-bg-base: #f7f4ec;
+  --zt-bg-layer-1: #fffdf8;
+  --zt-bg-layer-2: #fffdf8;
+  --zt-bg-layer-3: #fbf8f1;
+  --zt-bg-module-platform: #f0ece1;
+  --zt-bg-overlay: #e6e0d2;
+  --zt-bg-skeleton: rgba(90, 84, 73, 0.08);
+
+  /* 文本 */
+  --zt-label-primary: #1c1b19;
+  --zt-label-secondary: #5a5449;
+  --zt-label-tertiary: #8c8577;
+  --zt-label-dimmed: #c9c2b4;
+  --zt-label-on-color: #fffdf8;
+
+  /* 边框：暖奶油色细线 */
+  --zt-border-l1: #f0eee6;
+  --zt-border-l2: #eae5d8;
+  --zt-border-l3: #e2ded0;
+  --zt-border-l4: #d6d0bf;
+  --zt-border-selected: #d97757;
+
+  /* 交互态底色：赤陶淡染 */
+  --zt-interactive-bg-hover: rgba(217, 119, 87, 0.08);
+  --zt-interactive-bg-hover-strong: rgba(217, 119, 87, 0.14);
+  --zt-interactive-bg-active: rgba(217, 119, 87, 0.16);
+  --zt-interactive-bg-hover-danger: rgba(181, 51, 51, 0.08);
+
+  /* 按钮 */
+  --zt-button-primary-fill: #d97757;
+  --zt-button-primary-hover: #c56648;
+  --zt-button-primary-label: #fffdf8;
+  --zt-button-outline-border: #dcd5c3;
+  --zt-button-info-fill: #3f6b4a;
+
+  /* 状态色：赤陶 / 墨绿 / 琥珀 / 暗红 */
+  --zt-state-business-primary: #c96a4b;
+  --zt-state-business-tertiary: #f6dbd0;
+  --zt-state-success: #3f6b4a;
+  --zt-state-success-secondary: #6e9375;
+  --zt-state-success-tertiary: #dce6da;
+  --zt-state-warn: #d97706;
+  --zt-state-warn-label: #b4600a;
+  --zt-state-warn-tertiary: #f8e5c8;
+  --zt-state-error: #b53333;
+  --zt-state-error-secondary: #d47a6a;
+  --zt-state-error-tertiary: #f2d8d2;
+
+  /* 侧栏 */
+  --zt-sidebar-fill: #f3eee2;
+  --zt-sidebar-nav-item-active: #fffdf8;
+
+  /* 浮层 */
+  --zt-toast-bg: #2b2a26;
+  --zt-toast-label: #fffdf8;
+  --zt-tooltip-bg: #2b2a26;
+  --zt-switch-thumb: #fffdf8;
+
+  --zt-link: #b85c3c;
+  --zt-focus-ring-color: #d97757;
+
+  /* 徽标配色：全部改为暖纸体系的低饱和色 */
+  --zt-badge-gray-bg: #efeae0;
+  --zt-badge-gray-label: #5a5449;
+  --zt-badge-blue-bg: #e7edf5;
+  --zt-badge-blue-label: #3d6291;
+  --zt-badge-indigo-bg: #f6dbd0;
+  --zt-badge-indigo-label: #a94f33;
+  --zt-badge-teal-bg: #dce6da;
+  --zt-badge-teal-label: #3f6b4a;
+  --zt-badge-amber-bg: #f8e5c8;
+  --zt-badge-amber-label: #b4600a;
+  --zt-badge-violet-bg: #ece5f3;
+  --zt-badge-violet-label: #6b4e8c;
+  --zt-badge-cyan-bg: #e2eef0;
+  --zt-badge-cyan-label: #2f6a72;
+  --zt-badge-orange-bg: #f9e1d2;
+  --zt-badge-orange-label: #a85227;
+  --zt-badge-pink-bg: #f7dfe4;
+  --zt-badge-pink-label: #a3455d;
+  --zt-badge-rose-bg: #f2d8d2;
+  --zt-badge-rose-label: #a83232;
+
+  --zt-mark-bg: #fbe7a8;
+
+  /* 几何：卡片 20px 大圆角，控件 10px，小标签 8px */
+  --zt-radius-sm: 8px;
+  --zt-radius-md: 12px;
+  --zt-radius-lg: 20px;
+  --zt-radius-xl: 24px;
+  --zt-radius-panel: 28px;
+
+  /* 阴影：暖棕调轻阴影 */
+  --zt-shadow-subtle: 0 1px 2px rgba(59, 46, 24, 0.05);
+  --zt-shadow-raised: 0 10px 28px rgba(59, 46, 24, 0.1);
+  --zt-shadow-prominent: 0 24px 64px rgba(59, 46, 24, 0.18);
+
+  --zt-mask-1: rgba(45, 36, 22, 0.26);
+  --zt-mask-2: rgba(45, 36, 22, 0.12);
+  --zt-mask-3: rgba(45, 36, 22, 0.46);
+}
+
+/* 羊皮纸底：顶部一抹暖光，避免大面积纯色显得板 */
+body[data-skin='warm-paper'] {
+  background: radial-gradient(1100px 520px at 82% -12%, #fdf4e4 0%, rgba(253, 244, 228, 0) 62%), var(--zt-bg-base);
+}
+
+/* 标题衬线化：像习题册的封面/章节题头 */
+body[data-skin='warm-paper'] .topbar-title,
+body[data-skin='warm-paper'] .settings-nav-title,
+body[data-skin='warm-paper'] .section-title,
+body[data-skin='warm-paper'] .brand-title {
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
+  letter-spacing: 0.01em;
+  font-weight: 700;
+}
+
+/* 卡片：更大圆角 + 暖色描边，去掉冷灰感 */
+body[data-skin='warm-paper'] .card {
+  border-radius: var(--zt-radius-lg);
+  border-color: var(--zt-border-l3);
+}
+
+/* 输入框、弹层跟随暖纸圆角 */
+body[data-skin='warm-paper'] .input,
+body[data-skin='warm-paper'] .select,
+body[data-skin='warm-paper'] .textarea,
+body[data-skin='warm-paper'] .search-input {
+  border-radius: var(--zt-radius-md);
+  background: #fffefb;
+}
+
+/* 滚动条也走暖调 */
+body[data-skin='warm-paper'] ::-webkit-scrollbar-thumb {
+  background: #d8d1c0;
+  background-clip: content-box;
+  border: 2px solid transparent;
+}
+
+body[data-skin='warm-paper'] ::-webkit-scrollbar-thumb:hover {
+  background: #c3baa5;
+  background-clip: content-box;
+}

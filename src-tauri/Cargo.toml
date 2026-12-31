@@ -21,6 +21,11 @@ rmcp = { version = "3.13", features = ["transport-streamable-http-server"] }
 axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 tokio-util = "0.7"
+# StudyLens 共享题库 / 账号登录 / 云同步：阻塞式 HTTPS + AES-256-GCM 解密账号库
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
+aes-gcm = "0.10"
+sha2 = "0.10"
+percent-encoding = "2"
 
 [dev-dependencies]
 tempfile = "3"

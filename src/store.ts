@@ -91,7 +91,7 @@ export interface UiState {
   /** 设置弹窗开关（设置不再是独立路由页面） */
   settingsOpen: boolean
   /** 打开设置弹窗时默认展示的分区 */
-  settingsSection: 'models' | 'data' | 'mcp' | 'about'
+  settingsSection: 'models' | 'data' | 'studylens' | 'mcp' | 'about'
 }
 
 const defaultSettings: AppSettings = { ai: normalizeAiSettings(undefined) }

@@ -9,6 +9,7 @@ mod secrets;
 mod source_files;
 mod storage_cmd;
 mod store;
+mod studylens;
 mod window;
 
 use tauri::Manager;
@@ -62,7 +63,14 @@ fn main() {
             mcp::mcp_status,
             mcp::mcp_set_enabled,
             mcp::mcp_set_port,
-            mcp::mcp_regenerate_token
+            mcp::mcp_regenerate_token,
+            studylens::studylens_catalog,
+            studylens::studylens_import_shared,
+            studylens::studylens_remove_shared,
+            studylens::studylens_login,
+            studylens::studylens_logout,
+            studylens::studylens_cloud_push,
+            studylens::studylens_cloud_pull
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

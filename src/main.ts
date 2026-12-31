@@ -11,6 +11,9 @@ import './assets/katex.woff2.min.css'
 // mhchem 由各 KaTeX 使用方（mathText/layout/MathNodeView）自行注册，避免启动即加载 katex JS
 import './styles/index.css'
 
+// 统一视觉风格：暖纸赤陶（与「刷了个题」同一套设计语言）
+document.body.dataset.skin = 'warm-paper'
+
 // 应用只支持桌面端：存储、系统对话框与原始文件都依赖 Tauri。
 if (!isTauri()) {
   createApp(UnsupportedEnvironment).mount('#app')
