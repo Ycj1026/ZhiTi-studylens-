@@ -70,6 +70,8 @@ fn main() {
             studylens::studylens_remove_shared,
             studylens::studylens_login,
             studylens::studylens_logout,
+            studylens::role_current,
+            studylens::role_switch,
             studylens::studylens_cloud_push,
             studylens::studylens_cloud_pull,
             practice::practice_all,

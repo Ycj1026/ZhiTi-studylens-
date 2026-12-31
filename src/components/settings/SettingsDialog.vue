@@ -11,11 +11,14 @@ import { ui } from '../../store'
 import { isTopOverlay, popOverlay, pushOverlay } from '../../utils/dom'
 import { toast } from '../../composables/toast'
 import {
+  accountRole,
+  currentRole,
   loadStudyLensAccount,
   loginStudyLensAccount,
   logoutStudyLensAccount,
   studyLensAccount,
-  studyLensAccountLoaded
+  studyLensAccountLoaded,
+  switchStudyLensRole
 } from '../../studylens/account'
 
 /**
@@ -73,6 +76,16 @@ async function doLogout(): Promise<void> {
     toast('已退出 StudyLens 账号', 'success', 2200)
   } catch (error) {
     toast('退出失败：' + errorText(error, '未知错误'), 'error', 4200)
+  }
+}
+
+async function doSwitchRole(): Promise<void> {
+  const target = currentRole.value === 'teacher' ? 'student' : 'teacher'
+  try {
+    const role = await switchStudyLensRole(target)
+    toast(role === 'teacher' ? '已切换至教师工作台' : '已切换至学生工作台', 'success', 2400)
+  } catch (error) {
+    toast('切换角色失败：' + errorText(error, '未知错误'), 'error', 4200)
   }
 }
 const router = useRouter()
@@ -154,9 +167,27 @@ onBeforeUnmount(() => {
               <User :size="15" />
             </div>
             <div class="account-meta">
-              <div class="account-name">{{ studyLensAccount ? studyLensAccount.username : '未登录' }}</div>
-              <div class="account-sub">{{ studyLensAccount ? 'StudyLens 账号' : '请先登录 StudyLens' }}</div>
+              <div class="account-name">
+                {{ studyLensAccount ? studyLensAccount.username : '未登录' }}
+                <span v-if="studyLensAccount" class="role-badge" :class="currentRole">
+                  {{ currentRole === 'teacher' ? '师' : '学' }}
+                </span>
+              </div>
+              <div class="account-sub">
+                {{
+                  studyLensAccount ? (currentRole === 'teacher' ? '教师工作台' : '学生工作台') : '请先登录 StudyLens'
+                }}
+              </div>
             </div>
+            <button
+              v-if="studyLensAccount && accountRole === 'teacher'"
+              class="account-logout"
+              type="button"
+              :title="currentRole === 'teacher' ? '切换到学生工作台' : '切换到教师工作台'"
+              @click="doSwitchRole"
+            >
+              {{ currentRole === 'teacher' ? '学' : '师' }}
+            </button>
             <button
               v-if="studyLensAccount"
               class="account-logout"
@@ -370,6 +401,26 @@ onBeforeUnmount(() => {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+  padding: 0 6px;
+  height: 16px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  vertical-align: 1px;
+  background: var(--zt-state-success-tertiary);
+  color: var(--zt-state-success);
+}
+
+.role-badge.teacher {
+  background: var(--zt-state-business-tertiary);
+  color: var(--zt-state-business-primary);
 }
 
 .account-sub {

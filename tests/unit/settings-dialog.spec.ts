@@ -96,15 +96,19 @@ vi.mock('../../src/studylens/api', () => ({
 
 vi.mock('../../src/studylens/account', async () => {
   const { ref } = await import('vue')
-  const studyLensAccount = ref<{ username: string; logged_in_at: string } | null>({
+  const studyLensAccount = ref<{ username: string; logged_in_at: string; role?: 'student' | 'teacher' } | null>({
     username: 'tester',
     logged_in_at: ''
   })
   const studyLensAccountLoaded = ref(true)
+  const currentRole = ref<'student' | 'teacher'>('student')
+  const accountRole = ref<'student' | 'teacher'>('student')
   return {
     ACCOUNT_SETTING_KEY: 'studylens_account',
     studyLensAccount,
     studyLensAccountLoaded,
+    currentRole,
+    accountRole,
     loadStudyLensAccount: vi.fn(async () => studyLensAccount.value),
     loginStudyLensAccount: vi.fn(async (username: string) => {
       studyLensAccount.value = { username, logged_in_at: '' }
@@ -112,12 +116,13 @@ vi.mock('../../src/studylens/account', async () => {
     }),
     logoutStudyLensAccount: vi.fn(async () => {
       studyLensAccount.value = null
-    })
+    }),
+    switchStudyLensRole: vi.fn(async () => currentRole.value)
   }
 })
 
 import SettingsDialog from '../../src/components/settings/SettingsDialog.vue'
-import { studyLensAccount } from '../../src/studylens/account'
+import { accountRole, currentRole, studyLensAccount, switchStudyLensRole } from '../../src/studylens/account'
 import { normalizeAiSettings } from '../../src/ai'
 
 function mountSettings() {
@@ -186,6 +191,22 @@ describe('设置弹窗分区导航', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('alice')
     expect(wrapper.text()).toContain('默认模型')
+    wrapper.unmount()
+  })
+
+  it('教师账号显示学/师角色徽标并可切换工作台', async () => {
+    studyLensAccount.value = { username: 'ycj', logged_in_at: '', role: 'teacher' }
+    accountRole.value = 'teacher'
+    currentRole.value = 'teacher'
+    const wrapper = mountSettings()
+    await flushPromises()
+    expect(wrapper.find('.role-badge').text()).toBe('师')
+    expect(wrapper.text()).toContain('教师工作台')
+    const buttons = wrapper.findAll('.account-logout')
+    expect(buttons.length).toBe(2)
+    await buttons[0].trigger('click')
+    await flushPromises()
+    expect(switchStudyLensRole).toHaveBeenCalledWith('student')
     wrapper.unmount()
   })
 })

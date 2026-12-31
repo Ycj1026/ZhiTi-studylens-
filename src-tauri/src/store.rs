@@ -128,7 +128,7 @@ pub fn papers_list(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<Pap
 
 #[tauri::command(async)]
 pub fn paper_save(app: AppHandle, state: State<'_, AppState>, value: Value) -> Result<i64, String> {
-    db::ensure_ready(&app, &state)?;
+    db::require_teacher_ready(&app, &state)?;
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
 
@@ -209,7 +209,7 @@ pub fn paper_save(app: AppHandle, state: State<'_, AppState>, value: Value) -> R
 
 #[tauri::command(async)]
 pub fn paper_remove(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    db::ensure_ready(&app, &state)?;
+    db::require_teacher_ready(&app, &state)?;
     {
         let mut guard = db::lock_mut(&state)?;
         let conn = db::connection_mut(&mut guard)?;
@@ -277,7 +277,7 @@ pub fn question_save(
     state: State<'_, AppState>,
     value: Value,
 ) -> Result<i64, String> {
-    db::ensure_ready(&app, &state)?;
+    db::require_teacher_ready(&app, &state)?;
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
     let tx = conn.transaction().map_err(error)?;
@@ -421,7 +421,7 @@ pub fn question_save(
 
 #[tauri::command(async)]
 pub fn question_remove(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    db::ensure_ready(&app, &state)?;
+    db::require_teacher_ready(&app, &state)?;
     {
         let mut guard = db::lock_mut(&state)?;
         let conn = db::connection_mut(&mut guard)?;
@@ -434,7 +434,7 @@ pub fn question_remove(app: AppHandle, state: State<'_, AppState>, id: i64) -> R
 
 #[tauri::command(async)]
 pub fn questions_clear(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    db::ensure_ready(&app, &state)?;
+    db::require_teacher_ready(&app, &state)?;
     {
         let mut guard = db::lock_mut(&state)?;
         let conn = db::connection_mut(&mut guard)?;
@@ -481,7 +481,7 @@ pub fn knowledge_save(
     state: State<'_, AppState>,
     value: Value,
 ) -> Result<i64, String> {
-    db::ensure_ready(&app, &state)?;
+    db::require_teacher_ready(&app, &state)?;
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
     let name = value
@@ -516,7 +516,7 @@ pub fn knowledge_save(
 
 #[tauri::command(async)]
 pub fn knowledge_remove(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    db::ensure_ready(&app, &state)?;
+    db::require_teacher_ready(&app, &state)?;
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
     conn.execute("DELETE FROM knowledge WHERE id = ?1", params![id])
@@ -526,7 +526,7 @@ pub fn knowledge_remove(app: AppHandle, state: State<'_, AppState>, id: i64) -> 
 
 #[tauri::command(async)]
 pub fn knowledge_clear(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    db::ensure_ready(&app, &state)?;
+    db::require_teacher_ready(&app, &state)?;
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
     conn.execute("DELETE FROM knowledge", []).map_err(error)?;

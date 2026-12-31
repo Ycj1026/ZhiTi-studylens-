@@ -41,9 +41,18 @@ export interface SharedImportResult {
   total: number
 }
 
+export type StudyLensRole = 'student' | 'teacher'
+
 export interface StudyLensAccount {
   username: string
   logged_in_at: string
+  role?: StudyLensRole
+}
+
+export interface RoleState {
+  username: string | null
+  role: StudyLensRole
+  account_role: StudyLensRole
 }
 
 export interface StudyLensProgress {
@@ -73,8 +82,16 @@ export function removeSharedSubject(grade: string, subject: string): Promise<voi
   return invoke<void>('studylens_remove_shared', { grade, subject })
 }
 
-export function loginStudyLens(username: string, password: string): Promise<{ username: string }> {
-  return invoke<{ username: string }>('studylens_login', { username, password })
+export function loginStudyLens(username: string, password: string): Promise<{ username: string; role: StudyLensRole }> {
+  return invoke<{ username: string; role: StudyLensRole }>('studylens_login', { username, password })
+}
+
+export function roleCurrent(): Promise<RoleState> {
+  return invoke<RoleState>('role_current')
+}
+
+export function roleSwitch(targetRole: StudyLensRole): Promise<RoleState> {
+  return invoke<RoleState>('role_switch', { targetRole })
 }
 
 export function logoutStudyLens(): Promise<void> {

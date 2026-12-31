@@ -50,7 +50,7 @@ fn seg(value: &str) -> String {
     utf8_percent_encode(value, PATH_SEGMENTS).to_string()
 }
 
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -345,7 +345,7 @@ fn convert_item(item: &Value) -> Option<SharedQuestion> {
     })
 }
 
-fn get_setting(conn: &Connection, key: &str) -> Option<Value> {
+pub(crate) fn get_setting(conn: &Connection, key: &str) -> Option<Value> {
     conn.query_row(
         "SELECT value FROM settings WHERE key = ?1",
         params![key],
@@ -357,7 +357,7 @@ fn get_setting(conn: &Connection, key: &str) -> Option<Value> {
     .and_then(|text| serde_json::from_str(&text).ok())
 }
 
-fn put_setting(conn: &Connection, key: &str, value: &Value) -> Result<(), String> {
+pub(crate) fn put_setting(conn: &Connection, key: &str, value: &Value) -> Result<(), String> {
     let text = serde_json::to_string(value).map_err(error)?;
     conn.execute(
         "INSERT INTO settings(key, value) VALUES (?1, ?2)
@@ -393,7 +393,7 @@ pub fn studylens_import_shared(
     grade: String,
     subject: String,
 ) -> Result<SharedImportResult, String> {
-    db::ensure_ready(&app, &state)?;
+    db::require_teacher_ready(&app, &state)?;
     let grade = grade.trim().to_string();
     let subject = subject.trim().to_string();
     if grade.is_empty() || subject.is_empty() {
@@ -620,7 +620,7 @@ pub fn studylens_remove_shared(
     grade: String,
     subject: String,
 ) -> Result<(), String> {
-    db::ensure_ready(&app, &state)?;
+    db::require_teacher_ready(&app, &state)?;
     let key = subject_key(grade.trim(), subject.trim());
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
@@ -683,6 +683,15 @@ fn password_hash(password: &str) -> String {
 #[derive(Debug, Serialize)]
 pub struct LoginResult {
     pub username: String,
+    /// 来自 StudyLens 账号库 users.enc 的 role 字段；旧账号缺省 student
+    pub role: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RoleState {
+    pub username: Option<String>,
+    pub role: String,
+    pub account_role: String,
 }
 
 #[tauri::command(async)]
@@ -702,21 +711,83 @@ pub fn studylens_login(
         .ok_or_else(|| "StudyLens 账号库暂不可用".to_string())?;
     let rows = decrypt_users(&text)?;
     let expected = password_hash(&password);
-    let matched = rows.iter().any(|row| {
+    let matched = rows.iter().find(|row| {
         row.get("username").and_then(Value::as_str) == Some(username.as_str())
             && row.get("pwhash").and_then(Value::as_str) == Some(expected.as_str())
     });
-    if !matched {
+    let Some(account) = matched else {
         return Err("StudyLens 用户名或密码错误".to_string());
-    }
+    };
+    let role = account
+        .get("role")
+        .and_then(Value::as_str)
+        .filter(|value| *value == "teacher" || *value == "student")
+        .unwrap_or("student")
+        .to_string();
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
     put_setting(
         conn,
         SETTING_ACCOUNT,
-        &json!({"username": username, "logged_in_at": now_iso()}),
+        &json!({"username": username, "role": role, "logged_in_at": now_iso()}),
     )?;
-    Ok(LoginResult { username })
+    db::set_role_binding(conn, &username, &role)?;
+    Ok(LoginResult { username, role })
+}
+
+/// 读取当前角色（学 / 师）与账号库授予的角色。
+#[tauri::command(async)]
+pub fn role_current(app: AppHandle, state: State<'_, AppState>) -> Result<RoleState, String> {
+    db::ensure_ready(&app, &state)?;
+    let guard = db::lock_mut(&state)?;
+    let conn = db::connection_ref(&guard)?;
+    let username = current_account(conn);
+    Ok(RoleState {
+        account_role: db::account_role(conn).unwrap_or_else(|| "student".to_string()),
+        role: db::current_role(conn),
+        username,
+    })
+}
+
+/// 切换工作台角色。切到教师必须账号库 role=teacher（联网回查，防止本地凭据过期）。
+#[tauri::command(async)]
+pub fn role_switch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target_role: String,
+) -> Result<RoleState, String> {
+    db::ensure_ready(&app, &state)?;
+    if target_role != "student" && target_role != "teacher" {
+        return Err("角色必须是 student 或 teacher".to_string());
+    }
+    let username = {
+        let guard = db::lock_mut(&state)?;
+        let conn = db::connection_ref(&guard)?;
+        current_account(conn).ok_or_else(|| "请先登录 StudyLens 账号".to_string())?
+    };
+    if target_role == "teacher" {
+        let client = http()?;
+        let (text, _) = gitee_get(&client, AUTH_REPO, USERS_PATH)?
+            .ok_or_else(|| "StudyLens 账号库暂不可用，无法校验教师身份".to_string())?;
+        let rows = decrypt_users(&text)?;
+        let granted = rows.iter().any(|row| {
+            row.get("username").and_then(Value::as_str) == Some(username.as_str())
+                && row.get("role").and_then(Value::as_str) == Some("teacher")
+        });
+        if !granted {
+            return Err("当前账号未授予教师角色，无法切换至教师工作台".to_string());
+        }
+    }
+    {
+        let guard = db::lock_mut(&state)?;
+        let conn = db::connection_ref(&guard)?;
+        db::set_role_binding(conn, &username, &target_role)?;
+        Ok(RoleState {
+            account_role: db::account_role(conn).unwrap_or_else(|| "student".to_string()),
+            role: db::current_role(conn),
+            username: Some(username),
+        })
+    }
 }
 
 #[tauri::command(async)]
@@ -724,11 +795,19 @@ pub fn studylens_logout(app: AppHandle, state: State<'_, AppState>) -> Result<()
     db::ensure_ready(&app, &state)?;
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
+    let username = current_account(conn);
     conn.execute(
         "DELETE FROM settings WHERE key = ?1",
         params![SETTING_ACCOUNT],
     )
     .map_err(error)?;
+    if let Some(username) = username {
+        conn.execute(
+            "DELETE FROM role_bindings WHERE username = ?1",
+            params![username],
+        )
+        .map_err(error)?;
+    }
     Ok(())
 }
 

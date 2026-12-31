@@ -439,7 +439,8 @@ mod tests {
         let now = iso_from_secs(now_secs());
         let due = iso_from_secs(now_secs() + 86_400);
         conn.execute(
-            "INSERT INTO practice_cards VALUES (1, ?1, 1, 2.55, 1, 0, 'good', ?2)",
+            "INSERT INTO practice_cards (question_id, due_at, interval_days, ease, repetitions, lapses, last_result, last_reviewed_at)
+             VALUES (1, ?1, 1, 2.55, 1, 0, 'good', ?2)",
             rusqlite::params![due, now],
         )
         .unwrap();

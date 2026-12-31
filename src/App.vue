@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { listen } from '@tauri-apps/api/event'
 import { ArrowLeft, FilePlus2, GraduationCap, Library, ListChecks, Search, Settings } from 'lucide-vue-next'
@@ -14,6 +14,7 @@ import { repository } from './services/repository'
 import { changeDataDir, getStorageState, migrateData } from './utils/storage'
 import { toast } from './composables/toast'
 import { practiceApi } from './practice/api'
+import { currentRole, loadStudyLensAccount } from './studylens/account'
 import { subjectName } from './utils/label'
 import { isTypingTarget } from './utils/dom'
 import logoUrl from './assets/logo.png'
@@ -36,11 +37,18 @@ function scheduleRefresh(): void {
   }, 300)
 }
 
-const navItems: { path: string; label: string; icon: typeof FilePlus2 }[] = [
-  { path: '/papers', label: '试卷库', icon: FilePlus2 },
-  { path: '/library', label: '题库', icon: Library },
+const allNavItems: { path: string; label: string; icon: typeof FilePlus2; teacherOnly?: boolean }[] = [
+  { path: '/papers', label: '试卷库', icon: FilePlus2, teacherOnly: true },
+  { path: '/library', label: '题库', icon: Library, teacherOnly: true },
   { path: '/practice', label: '刷题', icon: GraduationCap }
 ]
+
+const navItems = computed(() => allNavItems.filter((item) => !item.teacherOnly || currentRole.value === 'teacher'))
+
+function canAccess(path: string): boolean {
+  const item = allNavItems.find((entry) => path === entry.path || path.startsWith(`${entry.path}/`))
+  return !!item && (!item.teacherOnly || currentRole.value === 'teacher')
+}
 
 const activePaper = computed(() => state.papers.find((paper) => paper.id === ui.activePaperId))
 
@@ -75,6 +83,10 @@ function isActive(path: string): boolean {
 }
 
 function go(path: string): void {
+  if (!canAccess(path)) {
+    toast('当前为学生工作台，请在设置中切换至教师身份', 'warning', 3200)
+    return
+  }
   // 已进入切题页后，从其它页面点回「试卷库」直接回到切题页
   if (path === '/papers' && ui.cutViewActive && ui.activePaperId) {
     void router.push(`/papers/${ui.activePaperId}/cut`)
@@ -113,6 +125,11 @@ async function refreshDueCount(): Promise<void> {
     dueCount.value = 0
   }
 }
+
+// 角色切换后自动离开无权限页面（学生工作台不可停留在试卷库/题库）
+watch(currentRole, (role) => {
+  if (!canAccess(route.path)) void router.replace(role === 'teacher' ? '/papers' : '/practice')
+})
 
 function onKeydown(event: KeyboardEvent): void {
   const modifier = event.ctrlKey || event.metaKey
@@ -180,6 +197,7 @@ onMounted(async () => {
       bootStatus.value = '正在加载本地题库…'
     }
     await initStore()
+    await loadStudyLensAccount()
     if (!ui.activePaperId) ui.activePaperId = state.papers[0]?.id ?? null
     if (!(await repository.getSetting<boolean>('onboarding.done'))) onboardingOpen.value = true
     if (sessionStorage.getItem(PENDING_ANSWER_FLAG) && !ui.pendingAnswers.length) {
@@ -222,7 +240,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="nav-section-label">工作台</div>
+      <div class="nav-section-label">工作台 · {{ currentRole === 'teacher' ? '教师端' : '学生端' }}</div>
       <nav>
         <button
           v-for="item in navItems"
