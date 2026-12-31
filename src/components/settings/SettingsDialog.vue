@@ -1,21 +1,26 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Database, Info, Library, Loader2, LogIn, LogOut, Plug, Sparkles, User, X } from 'lucide-vue-next'
+import { Database, Info, Library, Loader2, LogIn, LogOut, Plug, ShieldCheck, Sparkles, User, X } from 'lucide-vue-next'
 import AiModelsSection from './AiModelsSection.vue'
 import DataSection from './sections/DataSection.vue'
 import McpSection from './sections/McpSection.vue'
 import StudyLensSection from './sections/StudyLensSection.vue'
+import PermissionsSection from './sections/PermissionsSection.vue'
 import AboutSection from './sections/AboutSection.vue'
 import { ui } from '../../store'
 import { isTopOverlay, popOverlay, pushOverlay } from '../../utils/dom'
 import { toast } from '../../composables/toast'
 import {
-  accountRole,
+  authState,
+  canManagePermissions,
   currentRole,
+  isTeacherConsole,
   loadStudyLensAccount,
   loginStudyLensAccount,
   logoutStudyLensAccount,
+  roleBadge,
+  roleLabel,
   studyLensAccount,
   studyLensAccountLoaded,
   switchStudyLensRole
@@ -26,15 +31,17 @@ import {
  * 结构对齐 DeepSeek Harness 的 SettingsRoot（title/header + nav/options 网格）。
  */
 
-type SectionKey = 'models' | 'data' | 'studylens' | 'mcp' | 'about'
+type SectionKey = 'models' | 'data' | 'studylens' | 'permissions' | 'mcp' | 'about'
 
-const sections: { key: SectionKey; label: string; icon: typeof Sparkles }[] = [
+const allSections: { key: SectionKey; label: string; icon: typeof Sparkles; adminOnly?: boolean }[] = [
   { key: 'models', label: '模型', icon: Sparkles },
   { key: 'data', label: '本地数据', icon: Database },
   { key: 'studylens', label: 'StudyLens', icon: Library },
+  { key: 'permissions', label: '权限管理', icon: ShieldCheck, adminOnly: true },
   { key: 'mcp', label: 'MCP 使用说明', icon: Plug },
   { key: 'about', label: '关于', icon: Info }
 ]
+const sections = computed(() => allSections.filter((section) => !section.adminOnly || canManagePermissions()))
 
 const active = ref<SectionKey>(ui.settingsSection)
 const panelRef = ref<HTMLElement>()
@@ -170,17 +177,19 @@ onBeforeUnmount(() => {
               <div class="account-name">
                 {{ studyLensAccount ? studyLensAccount.username : '未登录' }}
                 <span v-if="studyLensAccount" class="role-badge" :class="currentRole">
-                  {{ currentRole === 'teacher' ? '师' : '学' }}
+                  {{ roleBadge() }} · {{ roleLabel() }}
                 </span>
               </div>
               <div class="account-sub">
                 {{
-                  studyLensAccount ? (currentRole === 'teacher' ? '教师工作台' : '学生工作台') : '请先登录 StudyLens'
+                  studyLensAccount
+                    ? `${roleLabel()} · ${currentRole === 'teacher' ? '教师工作台' : '学生工作台'} · ${authState.effective_permissions.length} 项权限`
+                    : '请先登录 StudyLens'
                 }}
               </div>
             </div>
             <button
-              v-if="studyLensAccount && accountRole === 'teacher'"
+              v-if="studyLensAccount && isTeacherConsole()"
               class="account-logout"
               type="button"
               :title="currentRole === 'teacher' ? '切换到学生工作台' : '切换到教师工作台'"
@@ -251,6 +260,7 @@ onBeforeUnmount(() => {
             <AiModelsSection v-if="active === 'models'" />
             <DataSection v-else-if="active === 'data'" @cleared="onDataCleared" />
             <StudyLensSection v-else-if="active === 'studylens'" />
+            <PermissionsSection v-else-if="active === 'permissions'" />
             <McpSection v-else-if="active === 'mcp'" />
             <AboutSection v-else />
           </template>

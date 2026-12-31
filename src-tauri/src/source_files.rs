@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use tauri::ipc::Response;
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
+
+use crate::db::AppState;
 
 use crate::paths;
 
@@ -32,7 +34,8 @@ pub fn remove_source(app: &AppHandle, paper_id: i64) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-pub fn source_save(app: AppHandle, paper_id: i64, data_base64: String) -> Result<(), String> {
+pub fn source_save(app: AppHandle, state: State<'_, AppState>, paper_id: i64, data_base64: String) -> Result<(), String> {
+    crate::rbac::require_permission(&app, &state, "content:write")?;
     let bytes = STANDARD
         .decode(data_base64.as_bytes())
         .map_err(|e| format!("试卷数据解码失败：{e}"))?;
@@ -44,7 +47,8 @@ pub fn source_save(app: AppHandle, paper_id: i64, data_base64: String) -> Result
 }
 
 #[tauri::command(async)]
-pub fn source_read(app: AppHandle, paper_id: i64) -> Result<Response, String> {
+pub fn source_read(app: AppHandle, state: State<'_, AppState>, paper_id: i64) -> Result<Response, String> {
+    crate::rbac::require_permission(&app, &state, "content:read")?;
     let path = source_path(&app, paper_id);
     if !path.is_file() {
         return Err("找不到原始试卷文件，请重新导入该试卷".to_string());
@@ -54,7 +58,8 @@ pub fn source_read(app: AppHandle, paper_id: i64) -> Result<Response, String> {
 }
 
 #[tauri::command(async)]
-pub fn source_remove(app: AppHandle, paper_id: i64) -> Result<(), String> {
+pub fn source_remove(app: AppHandle, state: State<'_, AppState>, paper_id: i64) -> Result<(), String> {
+    crate::rbac::require_permission(&app, &state, "content:delete")?;
     remove_source(&app, paper_id)
 }
 

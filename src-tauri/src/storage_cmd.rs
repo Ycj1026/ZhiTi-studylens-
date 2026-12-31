@@ -144,7 +144,7 @@ pub fn storage_backup(
     state: State<'_, AppState>,
     dest_dir: String,
 ) -> Result<String, String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "system:storage")?;
     let dest = PathBuf::from(dest_dir.trim());
     if dest.as_os_str().is_empty() {
         return Err("请选择备份目录".to_string());
@@ -190,7 +190,7 @@ pub struct DbInfo {
 
 #[tauri::command(async)]
 pub fn db_info(app: AppHandle, state: State<'_, AppState>) -> Result<DbInfo, String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "system:read")?;
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
     let counts = store::data_counts(conn)?;

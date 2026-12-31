@@ -50,11 +50,15 @@ fn seg(value: &str) -> String {
     utf8_percent_encode(value, PATH_SEGMENTS).to_string()
 }
 
-pub(crate) fn now_iso() -> String {
-    let seconds = SystemTime::now()
+pub(crate) fn now_epoch() -> i64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+pub(crate) fn now_iso() -> String {
+    let seconds = now_epoch();
     let days = seconds.div_euclid(86_400);
     let rem = seconds.rem_euclid(86_400);
     let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
@@ -393,7 +397,7 @@ pub fn studylens_import_shared(
     grade: String,
     subject: String,
 ) -> Result<SharedImportResult, String> {
-    db::require_teacher_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:import")?;
     let grade = grade.trim().to_string();
     let subject = subject.trim().to_string();
     if grade.is_empty() || subject.is_empty() {
@@ -620,7 +624,7 @@ pub fn studylens_remove_shared(
     grade: String,
     subject: String,
 ) -> Result<(), String> {
-    db::require_teacher_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:delete")?;
     let key = subject_key(grade.trim(), subject.trim());
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
@@ -683,17 +687,105 @@ fn password_hash(password: &str) -> String {
 #[derive(Debug, Serialize)]
 pub struct LoginResult {
     pub username: String,
-    /// 来自 StudyLens 账号库 users.enc 的 role 字段；旧账号缺省 student
+    /// 规范化角色：USER / TEACHER / ADMIN / SUPER_ADMIN
     pub role: String,
+    pub permissions: Option<Vec<String>>,
+    pub effective_permissions: Vec<String>,
+    pub accessible_pages: Vec<String>,
+    pub workspace: String,
+    pub session_expires_at: i64,
 }
 
-#[derive(Debug, Serialize)]
-pub struct RoleState {
-    pub username: Option<String>,
-    pub role: String,
-    pub account_role: String,
+/// 读取账号库（返回密文与 sha，供写入时做乐观锁）。
+fn fetch_users(client: &Client) -> Result<(String, String, Vec<Value>), String> {
+    let (text, sha) = gitee_get(client, AUTH_REPO, USERS_PATH)?
+        .ok_or_else(|| "StudyLens 账号库暂不可用".to_string())?;
+    let rows = decrypt_users(&text)?;
+    Ok((text, sha, rows))
 }
 
+/// 使用 AES-256-GCM 重新加密账号库并原子写回（携带原 sha 防止并发覆盖）。
+fn write_users(client: &Client, sha: &str, rows: &[Value], message: &str) -> Result<(), String> {
+    let key = Sha256::digest(AUTH_PASS.as_bytes());
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("密钥初始化失败：{e}"))?;
+    let uuid_bytes = uuid::Uuid::new_v4().into_bytes();
+    let mut nonce_bytes = [0u8; 12];
+    nonce_bytes.copy_from_slice(&uuid_bytes[..12]);
+    let plain = serde_json::to_vec(rows).map_err(error)?;
+    let ct = cipher
+        .encrypt(Nonce::from_slice(&nonce_bytes), plain.as_slice())
+        .map_err(|_| "账号库加密失败".to_string())?;
+    let envelope = json!({
+        "v": 2,
+        "alg": "AES-256-GCM",
+        "iv": B64.encode(nonce_bytes),
+        "ct": B64.encode(ct),
+    });
+    let resp = client
+        .put(gitee_url(AUTH_REPO, USERS_PATH))
+        .header("Content-Type", "application/json")
+        .body(
+            json!({
+                "message": message,
+                "content": B64.encode(envelope.to_string().as_bytes()),
+                "sha": sha,
+                "branch": BRANCH,
+            })
+            .to_string(),
+        )
+        .send()
+        .map_err(|e| format!("写入账号库失败：{e}"))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        return Err(format!(
+            "写入账号库返回 HTTP {status}：{}",
+            brief(&resp.text().unwrap_or_default())
+        ));
+    }
+    Ok(())
+}
+
+/// 在线权威校验：敏感操作必须回查账号库，确认账号仍活跃、tokenVersion 未变且具备权限。
+fn require_online_permission(
+    conn: &Connection,
+    client: &Client,
+    codes: &[&str],
+) -> Result<(Vec<Value>, String, usize), String> {
+    let snapshot = crate::rbac::active_snapshot(conn)?;
+    let (_, _, rows) = fetch_users(client)?;
+    let Some(pos) = rows
+        .iter()
+        .position(|row| row.get("username").and_then(Value::as_str) == Some(snapshot.username.as_str()))
+    else {
+        return Err("账号已从 StudyLens 账号库移除，登录已失效".to_string());
+    };
+    let account = &rows[pos];
+    if account.get("status").and_then(Value::as_str).unwrap_or("active") != "active" {
+        return Err("账号已停用，无法执行该操作".to_string());
+    }
+    let version = account
+        .get("tokenVersion")
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
+    if version != snapshot.token_version {
+        return Err("账号权限已变更，请重新登录后重试".to_string());
+    }
+    let role = crate::rbac::normalize_role(account.get("role").and_then(Value::as_str));
+    let explicit = account
+        .get("permissions")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>());
+    let templates = crate::rbac::load_role_templates(conn);
+    let perms = crate::rbac::resolve_effective_permissions(&role, explicit.as_ref(), &templates);
+    for code in codes {
+        if !crate::rbac::has_permission(&perms, code) {
+            return Err(format!("权限不足：在线账号缺少 {code} 权限"));
+        }
+    }
+    Ok((rows, snapshot.username, pos))
+}
+
+/// 分权登录：校验账号状态、失败锁定、密码哈希，然后签发可撤销会话与权限快照。
 #[tauri::command(async)]
 pub fn studylens_login(
     app: AppHandle,
@@ -706,88 +798,85 @@ pub fn studylens_login(
     if username.is_empty() || password.is_empty() {
         return Err("请输入用户名和密码".to_string());
     }
+    {
+        let guard = db::lock_mut(&state)?;
+        let conn = db::connection_ref(&guard)?;
+        crate::rbac::check_login_lock(conn, &username)?;
+    }
     let client = http()?;
-    let (text, _) = gitee_get(&client, AUTH_REPO, USERS_PATH)?
-        .ok_or_else(|| "StudyLens 账号库暂不可用".to_string())?;
-    let rows = decrypt_users(&text)?;
+    let (_, _, rows) = fetch_users(&client)?;
     let expected = password_hash(&password);
-    let matched = rows.iter().find(|row| {
+    let Some(account) = rows.iter().find(|row| {
         row.get("username").and_then(Value::as_str) == Some(username.as_str())
             && row.get("pwhash").and_then(Value::as_str) == Some(expected.as_str())
-    });
-    let Some(account) = matched else {
+    }) else {
+        let guard = db::lock_mut(&state)?;
+        let conn = db::connection_ref(&guard)?;
+        crate::rbac::record_login_failure(conn, &username)?;
         return Err("StudyLens 用户名或密码错误".to_string());
     };
-    let role = account
-        .get("role")
-        .and_then(Value::as_str)
-        .filter(|value| *value == "teacher" || *value == "student")
-        .unwrap_or("student")
-        .to_string();
+    let status = account.get("status").and_then(Value::as_str).unwrap_or("active");
+    if status != "active" {
+        return Err("该账号当前不可用，请联系管理员".to_string());
+    }
+    let role = crate::rbac::normalize_role(account.get("role").and_then(Value::as_str));
+    let permissions = account
+        .get("permissions")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>());
+    let token_version = account.get("tokenVersion").and_then(Value::as_i64).unwrap_or(1);
+
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
+    let templates = crate::rbac::load_role_templates(conn);
+    let effective = crate::rbac::resolve_effective_permissions(&role, permissions.as_ref(), &templates);
+    let workspace = crate::rbac::workspace_for(&effective).to_string();
+    crate::rbac::revoke_snapshot(conn)?;
+    crate::rbac::clear_login_failure(conn, &username)?;
+    let snapshot = crate::rbac::create_session(conn, &username, &role, permissions.clone(), token_version)?;
     put_setting(
         conn,
         SETTING_ACCOUNT,
         &json!({"username": username, "role": role, "logged_in_at": now_iso()}),
     )?;
-    db::set_role_binding(conn, &username, &role)?;
-    Ok(LoginResult { username, role })
-}
-
-/// 读取当前角色（学 / 师）与账号库授予的角色。
-#[tauri::command(async)]
-pub fn role_current(app: AppHandle, state: State<'_, AppState>) -> Result<RoleState, String> {
-    db::ensure_ready(&app, &state)?;
-    let guard = db::lock_mut(&state)?;
-    let conn = db::connection_ref(&guard)?;
-    let username = current_account(conn);
-    Ok(RoleState {
-        account_role: db::account_role(conn).unwrap_or_else(|| "student".to_string()),
-        role: db::current_role(conn),
+    db::set_role_binding(conn, &username, &workspace)?;
+    Ok(LoginResult {
         username,
+        role,
+        permissions,
+        effective_permissions: crate::rbac::expand_effective_permissions(&effective),
+        accessible_pages: crate::rbac::accessible_pages(&effective),
+        workspace,
+        session_expires_at: snapshot.expires_at,
     })
 }
 
-/// 切换工作台角色。切到教师必须账号库 role=teacher（联网回查，防止本地凭据过期）。
+/// 读取当前账号的角色、有效权限与工作台入口。
+#[tauri::command(async)]
+pub fn role_current(app: AppHandle, state: State<'_, AppState>) -> Result<crate::rbac::AuthState, String> {
+    db::ensure_ready(&app, &state)?;
+    let guard = db::lock_mut(&state)?;
+    let conn = db::connection_ref(&guard)?;
+    Ok(crate::rbac::current_auth_state(conn))
+}
+
+/// 兼容旧别名的权限状态查询。
+#[tauri::command(async)]
+pub fn auth_state(app: AppHandle, state: State<'_, AppState>) -> Result<crate::rbac::AuthState, String> {
+    role_current(app, state)
+}
+
+/// 切换工作台视图。只允许在账号已有权限范围内切换，视图不改变任何权限。
 #[tauri::command(async)]
 pub fn role_switch(
     app: AppHandle,
     state: State<'_, AppState>,
     target_role: String,
-) -> Result<RoleState, String> {
+) -> Result<crate::rbac::AuthState, String> {
     db::ensure_ready(&app, &state)?;
-    if target_role != "student" && target_role != "teacher" {
-        return Err("角色必须是 student 或 teacher".to_string());
-    }
-    let username = {
-        let guard = db::lock_mut(&state)?;
-        let conn = db::connection_ref(&guard)?;
-        current_account(conn).ok_or_else(|| "请先登录 StudyLens 账号".to_string())?
-    };
-    if target_role == "teacher" {
-        let client = http()?;
-        let (text, _) = gitee_get(&client, AUTH_REPO, USERS_PATH)?
-            .ok_or_else(|| "StudyLens 账号库暂不可用，无法校验教师身份".to_string())?;
-        let rows = decrypt_users(&text)?;
-        let granted = rows.iter().any(|row| {
-            row.get("username").and_then(Value::as_str) == Some(username.as_str())
-                && row.get("role").and_then(Value::as_str) == Some("teacher")
-        });
-        if !granted {
-            return Err("当前账号未授予教师角色，无法切换至教师工作台".to_string());
-        }
-    }
-    {
-        let guard = db::lock_mut(&state)?;
-        let conn = db::connection_ref(&guard)?;
-        db::set_role_binding(conn, &username, &target_role)?;
-        Ok(RoleState {
-            account_role: db::account_role(conn).unwrap_or_else(|| "student".to_string()),
-            role: db::current_role(conn),
-            username: Some(username),
-        })
-    }
+    let guard = db::lock_mut(&state)?;
+    let conn = db::connection_ref(&guard)?;
+    crate::rbac::validate_workspace_switch(conn, &target_role)
 }
 
 #[tauri::command(async)]
@@ -796,6 +885,7 @@ pub fn studylens_logout(app: AppHandle, state: State<'_, AppState>) -> Result<()
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
     let username = current_account(conn);
+    crate::rbac::revoke_snapshot(conn)?;
     conn.execute(
         "DELETE FROM settings WHERE key = ?1",
         params![SETTING_ACCOUNT],
@@ -807,6 +897,248 @@ pub fn studylens_logout(app: AppHandle, state: State<'_, AppState>) -> Result<()
             params![username],
         )
         .map_err(error)?;
+    }
+    Ok(())
+}
+
+/// 权限目录与角色模板（供设置页权限矩阵渲染）。
+#[tauri::command(async)]
+pub fn auth_catalog(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    db::ensure_ready(&app, &state)?;
+    let guard = db::lock_mut(&state)?;
+    let conn = db::connection_ref(&guard)?;
+    Ok(json!({
+        "codes": crate::rbac::PERMISSION_CODES,
+        "roles": crate::rbac::ROLE_ORDER,
+        "protected": crate::rbac::PROTECTED_PRIV_CODES,
+        "templates": crate::rbac::load_role_templates(conn),
+        "pages": crate::rbac::PAGE_IDS,
+    }))
+}
+
+#[tauri::command(async)]
+pub fn auth_role_templates_get(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    db::ensure_ready(&app, &state)?;
+    let guard = db::lock_mut(&state)?;
+    let conn = db::connection_ref(&guard)?;
+    crate::rbac::require_permission_conn(conn, crate::rbac::PRIV_ROLE_TEMPLATE)?;
+    Ok(json!({"templates": crate::rbac::load_role_templates(conn)}))
+}
+
+#[tauri::command(async)]
+pub fn auth_role_templates_set(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    templates: Value,
+) -> Result<Value, String> {
+    db::ensure_ready(&app, &state)?;
+    {
+        let guard = db::lock_mut(&state)?;
+        let conn = db::connection_ref(&guard)?;
+        crate::rbac::require_permission_conn(conn, crate::rbac::PRIV_ROLE_TEMPLATE)?;
+    }
+    let client = http()?;
+    let next = {
+        let guard = db::lock_mut(&state)?;
+        let conn = db::connection_ref(&guard)?;
+        let (rows, operator, _) =
+            require_online_permission(conn, &client, &[crate::rbac::PRIV_ROLE_TEMPLATE])?;
+        let validated = crate::rbac::validate_role_templates(&templates)?;
+        let holders_before = crate::rbac::holders_from_rows(&rows);
+        let holders_after: Vec<crate::rbac::PermissionHolder> = holders_before
+            .iter()
+            .map(|row| crate::rbac::PermissionHolder {
+                username: row.username.clone(),
+                role: row.role.clone(),
+                permissions: row.permissions.clone(),
+                status: row.status.clone(),
+            })
+            .collect();
+        crate::rbac::check_protected_holders(&holders_before, &holders_after, &validated, &operator)?;
+        validated
+    };
+    let guard = db::lock_mut(&state)?;
+    let conn = db::connection_ref(&guard)?;
+    let serialized = serde_json::to_value(&next).map_err(|e| e.to_string())?;
+    put_setting(conn, "rbac_role_templates", &serialized)?;
+    Ok(serialized)
+}
+
+/// 账号列表（不含密码哈希），需 users:read 权限。
+#[tauri::command(async)]
+pub fn auth_users_list(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<Value>, String> {
+    db::ensure_ready(&app, &state)?;
+    let client = http()?;
+    let guard = db::lock_mut(&state)?;
+    let conn = db::connection_ref(&guard)?;
+    let (rows, _, _) = require_online_permission(conn, &client, &["users:read"])?;
+    Ok(rows.iter().map(crate::rbac::sanitize_account).collect())
+}
+
+/// 全权用户调整账号角色或显式权限码；禁止授予 SUPER_ADMIN，并保护站点级能力最后持有者。
+#[tauri::command(async)]
+pub fn auth_user_permissions_set(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    username: String,
+    role: Option<String>,
+    permissions: Option<Vec<String>>,
+) -> Result<Value, String> {
+    db::ensure_ready(&app, &state)?;
+    let username = username.trim().to_string();
+    let client = http()?;
+    let (mut rows, operator, target_pos) = {
+        let guard = db::lock_mut(&state)?;
+        let conn = db::connection_ref(&guard)?;
+        let codes: &[&str] = if role.is_some() {
+            &[crate::rbac::PRIV_GRANT, "users:assign-role"]
+        } else {
+            &[crate::rbac::PRIV_GRANT]
+        };
+        require_online_permission(conn, &client, codes)?
+    };
+    let templates = {
+        let guard = db::lock_mut(&state)?;
+        let conn = db::connection_ref(&guard)?;
+        crate::rbac::load_role_templates(conn)
+    };
+    let operator_row = rows
+        .iter()
+        .find(|row| row.get("username").and_then(Value::as_str) == Some(operator.as_str()))
+        .ok_or_else(|| "操作者账号不存在".to_string())?;
+    let operator_role = crate::rbac::normalize_role(operator_row.get("role").and_then(Value::as_str));
+    let operator_explicit = operator_row
+        .get("permissions")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>());
+    let operator_perms =
+        crate::rbac::resolve_effective_permissions(&operator_role, operator_explicit.as_ref(), &templates);
+
+    if let Some(next_role) = role.as_deref() {
+        if !crate::rbac::is_valid_role(next_role) {
+            return Err(format!("未知角色：{next_role}"));
+        }
+        if next_role == crate::rbac::ROLE_SUPER_ADMIN {
+            return Err("不允许通过接口直接授予超级管理员角色".to_string());
+        }
+    }
+    let normalized = crate::rbac::normalize_permission_tokens(permissions.as_deref());
+    if let Some(raw) = permissions.as_ref() {
+        let invalid: Vec<&str> = raw
+            .iter()
+            .map(String::as_str)
+            .filter(|token| !crate::rbac::is_valid_permission_token(token))
+            .collect();
+        if !invalid.is_empty() {
+            return Err(format!("存在权限目录外的权限码：{}", invalid.join(", ")));
+        }
+    }
+    for token in &normalized {
+        if !crate::rbac::can_grant_permission(token, &operator_perms) {
+            return Err(format!("不能授予超出自身权限范围的权限码：{token}"));
+        }
+    }
+    let before = crate::rbac::holders_from_rows(&rows);
+    {
+        let row = rows[target_pos].as_object_mut().unwrap();
+        if let Some(next_role) = role.as_deref() {
+            row.insert("role".to_string(), Value::String(next_role.to_string()));
+        }
+        row.insert(
+            "permissions".to_string(),
+            permissions
+                .as_ref()
+                .map(|_| Value::Array(normalized.iter().map(|s| Value::String(s.clone())).collect()))
+                .unwrap_or(Value::Null),
+        );
+        let version = row.get("tokenVersion").and_then(Value::as_i64).unwrap_or(1) + 1;
+        row.insert("tokenVersion".to_string(), json!(version));
+        row.insert("updatedAt".to_string(), json!(now_iso()));
+    }
+    let after = crate::rbac::holders_from_rows(&rows);
+    crate::rbac::check_protected_holders(&before, &after, &templates, &operator)?;
+    let result = crate::rbac::sanitize_account(&rows[target_pos]);
+    let (_, sha, _) = fetch_users(&client)?;
+    write_users(
+        &client,
+        &sha,
+        &rows,
+        &format!("chore(auth): update permissions for {username} by {operator}"),
+    )?;
+
+    // 权限变更使目标账号旧会话失效
+    {
+        let guard = db::lock_mut(&state)?;
+        let conn = db::connection_ref(&guard)?;
+        conn.execute(
+            "UPDATE auth_sessions SET revoked_at = ?1 WHERE username = ?2 AND revoked_at IS NULL",
+            params![crate::rbac::epoch_secs(), username],
+        )
+        .map_err(error)?;
+        if crate::rbac::load_snapshot(conn)
+            .map(|s| s.username == username)
+            .unwrap_or(false)
+        {
+            crate::rbac::clear_snapshot(conn)?;
+        }
+    }
+    Ok(result)
+}
+
+/// 查看本机登录会话。
+#[tauri::command(async)]
+pub fn auth_sessions_list(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<Value>, String> {
+    db::ensure_ready(&app, &state)?;
+    let guard = db::lock_mut(&state)?;
+    let conn = db::connection_ref(&guard)?;
+    crate::rbac::require_permission_conn(conn, crate::rbac::PRIV_ADMIN_CONSOLE)?;
+    let mut stmt = conn
+        .prepare("SELECT id, username, role, created_at, expires_at, revoked_at FROM auth_sessions ORDER BY created_at DESC")
+        .map_err(error)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(json!({
+                "id": row.get::<_, String>(0)?,
+                "username": row.get::<_, String>(1)?,
+                "role": row.get::<_, String>(2)?,
+                "created_at": row.get::<_, i64>(3)?,
+                "expires_at": row.get::<_, i64>(4)?,
+                "revoked_at": row.get::<_, Option<i64>>(5)?,
+            }))
+        })
+        .map_err(error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(error)?;
+    Ok(rows)
+}
+
+/// 撤销一个本机会话；撤掉当前会话会同步退出登录。
+#[tauri::command(async)]
+pub fn auth_session_revoke(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<(), String> {
+    db::ensure_ready(&app, &state)?;
+    let guard = db::lock_mut(&state)?;
+    let conn = db::connection_ref(&guard)?;
+    crate::rbac::require_permission_conn(conn, crate::rbac::PRIV_ADMIN_CONSOLE)?;
+    conn.execute(
+        "UPDATE auth_sessions SET revoked_at = ?1 WHERE id = ?2",
+        params![crate::rbac::epoch_secs(), session_id],
+    )
+    .map_err(error)?;
+    if crate::rbac::load_snapshot(conn)
+        .map(|s| s.session_id == session_id)
+        .unwrap_or(false)
+    {
+        crate::rbac::clear_snapshot(conn)?;
     }
     Ok(())
 }
@@ -831,12 +1163,7 @@ pub fn studylens_cloud_push(
     state: State<'_, AppState>,
     data: Value,
 ) -> Result<Value, String> {
-    db::ensure_ready(&app, &state)?;
-    let username = {
-        let guard = db::lock_mut(&state)?;
-        let conn = db::connection_ref(&guard)?;
-        current_account(conn).ok_or_else(|| "请先登录 StudyLens 账号".to_string())?
-    };
+    let username = crate::rbac::require_permission(&app, &state, "sync:write")?.username;
     let client = http()?;
     let updated_at = now_iso();
     let envelope = json!({
@@ -862,12 +1189,7 @@ pub fn studylens_cloud_pull(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<Value>, String> {
-    db::ensure_ready(&app, &state)?;
-    let username = {
-        let guard = db::lock_mut(&state)?;
-        let conn = db::connection_ref(&guard)?;
-        current_account(conn).ok_or_else(|| "请先登录 StudyLens 账号".to_string())?
-    };
+    let username = crate::rbac::require_permission(&app, &state, "sync:read")?.username;
     let client = http()?;
     let found = gitee_get(&client, AUTH_REPO, &cloud_path(&username))?;
     let Some((text, _)) = found else {

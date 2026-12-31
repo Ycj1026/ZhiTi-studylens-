@@ -273,16 +273,23 @@ async fn authorize(State(token): State<String>, request: Request, next: Next) ->
 }
 
 #[tauri::command(async)]
-pub fn mcp_status(app: AppHandle, state: TauriState<'_, McpState>) -> McpStatus {
-    status_of(&app, &state)
+pub fn mcp_status(
+    app: AppHandle,
+    state: TauriState<'_, McpState>,
+    db_state: TauriState<'_, crate::db::AppState>,
+) -> Result<McpStatus, String> {
+    crate::rbac::require_permission(&app, &db_state, "system:read")?;
+    Ok(status_of(&app, &state))
 }
 
 #[tauri::command(async)]
 pub fn mcp_set_enabled(
     app: AppHandle,
     state: TauriState<'_, McpState>,
+    db_state: TauriState<'_, crate::db::AppState>,
     enabled: bool,
 ) -> Result<McpStatus, String> {
+    crate::rbac::require_permission(&app, &db_state, "system:mcp")?;
     let mut config = read_config(&app);
     config.enabled = enabled;
     write_config(&app, &config)?;
@@ -294,8 +301,10 @@ pub fn mcp_set_enabled(
 pub fn mcp_set_port(
     app: AppHandle,
     state: TauriState<'_, McpState>,
+    db_state: TauriState<'_, crate::db::AppState>,
     port: u16,
 ) -> Result<McpStatus, String> {
+    crate::rbac::require_permission(&app, &db_state, "system:mcp")?;
     if port < 1024 {
         return Err("端口需在 1024~65535 之间".to_string());
     }
@@ -310,7 +319,9 @@ pub fn mcp_set_port(
 pub fn mcp_regenerate_token(
     app: AppHandle,
     state: TauriState<'_, McpState>,
+    db_state: TauriState<'_, crate::db::AppState>,
 ) -> Result<McpStatus, String> {
+    crate::rbac::require_permission(&app, &db_state, "system:mcp")?;
     let mut config = read_config(&app);
     config.token = new_token();
     write_config(&app, &config)?;

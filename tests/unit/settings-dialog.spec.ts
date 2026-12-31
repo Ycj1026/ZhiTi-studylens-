@@ -89,6 +89,15 @@ vi.mock('../../src/studylens/api', () => ({
   removeSharedSubject: vi.fn(),
   loginStudyLens: vi.fn(),
   logoutStudyLens: vi.fn(),
+  roleCurrent: vi.fn(async () => ({ is_logged_in: false })),
+  roleSwitch: vi.fn(),
+  authCatalog: vi.fn(async () => ({ codes: [], roles: [], protected: [], templates: {}, pages: [] })),
+  authRoleTemplatesGet: vi.fn(async () => ({ templates: {} })),
+  authRoleTemplatesSet: vi.fn(),
+  authUsersList: vi.fn(async () => []),
+  authUserPermissionsSet: vi.fn(),
+  authSessionsList: vi.fn(async () => []),
+  authSessionRevoke: vi.fn(),
   pushCloud: vi.fn(),
   pullCloud: vi.fn(),
   onStudyLensProgress: vi.fn(async () => () => {})
@@ -96,19 +105,39 @@ vi.mock('../../src/studylens/api', () => ({
 
 vi.mock('../../src/studylens/account', async () => {
   const { ref } = await import('vue')
-  const studyLensAccount = ref<{ username: string; logged_in_at: string; role?: 'student' | 'teacher' } | null>({
+  const authState = ref({
+    username: 'tester',
+    role: 'USER',
+    permissions: null,
+    effective_permissions: [] as string[],
+    accessible_pages: [] as string[],
+    workspace: 'student',
+    is_logged_in: true,
+    session_expires_at: 0
+  })
+  const studyLensAccount = ref<{
+    username: string
+    logged_in_at: string
+    role?: 'USER' | 'TEACHER' | 'ADMIN' | 'SUPER_ADMIN'
+  } | null>({
     username: 'tester',
     logged_in_at: ''
   })
   const studyLensAccountLoaded = ref(true)
   const currentRole = ref<'student' | 'teacher'>('student')
-  const accountRole = ref<'student' | 'teacher'>('student')
+  const accountRole = ref<'USER' | 'TEACHER' | 'ADMIN' | 'SUPER_ADMIN'>('USER')
   return {
     ACCOUNT_SETTING_KEY: 'studylens_account',
     studyLensAccount,
     studyLensAccountLoaded,
     currentRole,
     accountRole,
+    authState,
+    hasPerm: vi.fn(() => false),
+    isTeacherConsole: vi.fn(() => currentRole.value === 'teacher'),
+    canManagePermissions: vi.fn(() => false),
+    roleLabel: vi.fn(() => '教师'),
+    roleBadge: vi.fn(() => '师'),
     loadStudyLensAccount: vi.fn(async () => studyLensAccount.value),
     loginStudyLensAccount: vi.fn(async (username: string) => {
       studyLensAccount.value = { username, logged_in_at: '' }
@@ -122,7 +151,7 @@ vi.mock('../../src/studylens/account', async () => {
 })
 
 import SettingsDialog from '../../src/components/settings/SettingsDialog.vue'
-import { accountRole, currentRole, studyLensAccount, switchStudyLensRole } from '../../src/studylens/account'
+import { accountRole, authState, currentRole, studyLensAccount, switchStudyLensRole } from '../../src/studylens/account'
 import { normalizeAiSettings } from '../../src/ai'
 
 function mountSettings() {
@@ -195,12 +224,13 @@ describe('设置弹窗分区导航', () => {
   })
 
   it('教师账号显示学/师角色徽标并可切换工作台', async () => {
-    studyLensAccount.value = { username: 'ycj', logged_in_at: '', role: 'teacher' }
-    accountRole.value = 'teacher'
+    studyLensAccount.value = { username: 'ycj', logged_in_at: '', role: 'TEACHER' }
+    accountRole.value = 'TEACHER'
     currentRole.value = 'teacher'
+    authState.value.effective_permissions = ['priv:admin-console', 'content:write']
     const wrapper = mountSettings()
     await flushPromises()
-    expect(wrapper.find('.role-badge').text()).toBe('师')
+    expect(wrapper.find('.role-badge').text()).toContain('师')
     expect(wrapper.text()).toContain('教师工作台')
     const buttons = wrapper.findAll('.account-logout')
     expect(buttons.length).toBe(2)

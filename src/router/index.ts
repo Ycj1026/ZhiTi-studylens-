@@ -1,5 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
-import { currentRole } from '../studylens/account'
+import { currentRole, hasPerm } from '../studylens/account'
 
 /** Tauri 自定义协议下没有服务端路由，使用 hash 模式最稳。 */
 export const router = createRouter({
@@ -17,10 +17,15 @@ export const router = createRouter({
   ]
 })
 
-const teacherPrefixes = ['/papers', '/library']
-
+/** 前端路由守卫仅用于体验；真正的权限边界在 Rust 命令层按权限码强制校验。 */
 router.beforeEach((to) => {
-  if (currentRole.value === 'student' && teacherPrefixes.some((prefix) => to.path.startsWith(prefix))) {
+  if (currentRole.value === 'student') {
+    return '/practice'
+  }
+  if (to.path.startsWith('/papers') && !hasPerm('content:write')) {
+    return '/practice'
+  }
+  if (to.path === '/library' && !hasPerm('content:read')) {
     return '/practice'
   }
   return true

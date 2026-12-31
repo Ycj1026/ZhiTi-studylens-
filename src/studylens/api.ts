@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { StudyLensRole, WorkspaceRole } from './permissions'
+export type { StudyLensRole, WorkspaceRole } from './permissions'
 
 /**
  * StudyLens 集成（共享题库 / 账号 / 云同步）的 Tauri 命令封装。
@@ -41,18 +43,50 @@ export interface SharedImportResult {
   total: number
 }
 
-export type StudyLensRole = 'student' | 'teacher'
-
 export interface StudyLensAccount {
   username: string
   logged_in_at: string
   role?: StudyLensRole
 }
 
-export interface RoleState {
-  username: string | null
+export interface AuthState {
+  username: string
   role: StudyLensRole
-  account_role: StudyLensRole
+  permissions: string[] | null
+  effective_permissions: string[]
+  accessible_pages: string[]
+  workspace: WorkspaceRole
+  is_logged_in: boolean
+  session_expires_at: number
+}
+
+export interface LoginResult extends AuthState {}
+
+export interface AuthCatalog {
+  codes: string[]
+  roles: StudyLensRole[]
+  protected: string[]
+  templates: Record<StudyLensRole, string[]>
+  pages: string[]
+}
+
+export interface AuthUser {
+  username: string
+  role: StudyLensRole
+  permissions: string[]
+  status: string
+  tokenVersion: number
+  created: string
+  email: string
+}
+
+export interface AuthSession {
+  id: string
+  username: string
+  role: string
+  created_at: number
+  expires_at: number
+  revoked_at: number | null
 }
 
 export interface StudyLensProgress {
@@ -82,20 +116,54 @@ export function removeSharedSubject(grade: string, subject: string): Promise<voi
   return invoke<void>('studylens_remove_shared', { grade, subject })
 }
 
-export function loginStudyLens(username: string, password: string): Promise<{ username: string; role: StudyLensRole }> {
-  return invoke<{ username: string; role: StudyLensRole }>('studylens_login', { username, password })
+export function loginStudyLens(username: string, password: string): Promise<LoginResult> {
+  return invoke<LoginResult>('studylens_login', { username, password })
 }
 
-export function roleCurrent(): Promise<RoleState> {
-  return invoke<RoleState>('role_current')
+export function roleCurrent(): Promise<AuthState> {
+  return invoke<AuthState>('role_current')
 }
 
-export function roleSwitch(targetRole: StudyLensRole): Promise<RoleState> {
-  return invoke<RoleState>('role_switch', { targetRole })
+export function roleSwitch(targetRole: WorkspaceRole): Promise<AuthState> {
+  return invoke<AuthState>('role_switch', { targetRole })
 }
 
 export function logoutStudyLens(): Promise<void> {
   return invoke<void>('studylens_logout')
+}
+
+export function authCatalog(): Promise<AuthCatalog> {
+  return invoke<AuthCatalog>('auth_catalog')
+}
+
+export function authRoleTemplatesGet(): Promise<{ templates: Record<StudyLensRole, string[]> }> {
+  return invoke<{ templates: Record<StudyLensRole, string[]> }>('auth_role_templates_get')
+}
+
+export function authRoleTemplatesSet(
+  templates: Record<StudyLensRole, string[]>
+): Promise<Record<StudyLensRole, string[]>> {
+  return invoke<Record<StudyLensRole, string[]>>('auth_role_templates_set', { templates })
+}
+
+export function authUsersList(): Promise<AuthUser[]> {
+  return invoke<AuthUser[]>('auth_users_list')
+}
+
+export function authUserPermissionsSet(
+  username: string,
+  role?: StudyLensRole | null,
+  permissions?: string[] | null
+): Promise<AuthUser> {
+  return invoke<AuthUser>('auth_user_permissions_set', { username, role, permissions })
+}
+
+export function authSessionsList(): Promise<AuthSession[]> {
+  return invoke<AuthSession[]>('auth_sessions_list')
+}
+
+export function authSessionRevoke(sessionId: string): Promise<void> {
+  return invoke<void>('auth_session_revoke', { sessionId })
 }
 
 export function pushCloud(data: Record<string, unknown>): Promise<{ updated_at: string }> {

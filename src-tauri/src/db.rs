@@ -7,9 +7,9 @@ use serde_json::Value;
 use tauri::AppHandle;
 
 use crate::paths;
-use crate::studylens::{get_setting, put_setting};
+use crate::studylens::get_setting;
 
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -199,6 +199,27 @@ CREATE TABLE IF NOT EXISTS assignment_progress (
     last_reviewed_at TEXT NOT NULL,
     PRIMARY KEY (assignment_id, username, card_id)
 );
+
+-- v4：VoiceHub 式登录分权——可撤销会话、账号权限快照与失败锁定
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    role TEXT NOT NULL,
+    account_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    last_active_at INTEGER NOT NULL,
+    revoked_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_username ON auth_sessions(username);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+    username TEXT PRIMARY KEY,
+    failures INTEGER NOT NULL DEFAULT 0,
+    locked_until INTEGER,
+    last_at INTEGER NOT NULL
+);
 "#;
 
 #[derive(Default)]
@@ -329,16 +350,22 @@ pub fn connection_ref<'a>(
         .ok_or_else(|| "数据库尚未初始化，请先升级数据格式".to_string())
 }
 
-/// 账号库授予的角色（登录时从 users.enc 的 role 字段写入，缺失按 student 兼容）。
+fn current_username(conn: &Connection) -> Option<String> {
+    get_setting(conn, "studylens_account")
+        .and_then(|value| value.get("username").and_then(Value::as_str).map(str::to_string))
+        .or_else(|| crate::rbac::load_snapshot(conn).map(|snapshot| snapshot.username))
+}
+
+/// 账号库授予的角色（登录时从 users.enc 的 role 字段写入，缺失按会话角色兼容）。
 pub fn account_role(conn: &Connection) -> Option<String> {
     get_setting(conn, "studylens_account")
         .and_then(|value| value.get("role").and_then(Value::as_str).map(str::to_string))
+        .or_else(|| crate::rbac::load_snapshot(conn).map(|snapshot| snapshot.role))
 }
 
-/// 当前生效角色：本地角色绑定优先，其次账号角色，缺省 student。
+/// 当前工作台视图：本地角色绑定优先，其次按账号有效权限推导，缺省 student。
 pub fn current_role(conn: &Connection) -> String {
-    let username = get_setting(conn, "studylens_account")
-        .and_then(|value| value.get("username").and_then(Value::as_str).map(str::to_string));
+    let username = current_username(conn);
     if let Some(username) = username {
         let bound: Option<String> = conn
             .query_row(
@@ -362,36 +389,24 @@ pub fn set_role_binding(conn: &Connection, username: &str, role: &str) -> Result
         rusqlite::params![username, role, now],
     )
     .map_err(error)?;
-    if let Some(mut account) = get_setting(conn, "studylens_account") {
-        if let Some(obj) = account.as_object_mut() {
-            obj.insert("role".to_string(), Value::String(role.to_string()));
-        }
-        put_setting(conn, "studylens_account", &account)?;
-    }
+    // 工作台视图只写入 role_bindings，不覆盖 studylens_account.role（账号库授予的真实角色）
     Ok(())
 }
 
-/// 命令入口统一鉴权：确保数据库就绪后校验教师角色。
+/// 兼容入口：实际鉴权已升级为 RBAC 权限码（内容写入）。
+#[allow(dead_code)]
 pub fn require_teacher_ready(app: &AppHandle, state: &AppState) -> Result<(), String> {
-    ensure_ready(app, state)?;
-    let guard = lock_mut(state)?;
-    let conn = connection_ref(&guard)?;
-    require_role(conn, "teacher")
+    crate::rbac::require_permission(app, state, "content:write").map(|_| ())
 }
 
-/// 教师命令的服务端强制鉴权（前端隐藏入口不构成安全边界）。
+/// 兼容旧调用：按有效权限判定而非工作台视图，前端隐藏入口不构成安全边界。
 pub fn require_role(conn: &Connection, expected: &str) -> Result<(), String> {
-    let current = current_role(conn);
-    if current == expected {
-        Ok(())
-    } else {
-        let label = if expected == "teacher" {
-            "教师工作台"
-        } else {
-            "学生工作台"
-        };
-        Err(format!("当前角色无权执行该操作，请切换至{label}"))
-    }
+    let code = match expected {
+        "teacher" => "content:write",
+        "admin" => "users:read",
+        _ => "content:read",
+    };
+    crate::rbac::require_permission_conn(conn, code).map(|_| ())
 }
 
 /// 与前端 `hasContentDoc` 保持一致的“是否有可导出内容”判断。
@@ -530,26 +545,31 @@ mod tests {
     }
 
     #[test]
-    fn role_helpers_enforce_teacher_permission() {
+    fn role_helpers_enforce_rbac_permissions() {
+        use crate::rbac::{create_session, ROLE_ADMIN, ROLE_SUPER_ADMIN, ROLE_USER, PRIV_GRANT};
+
         let conn = mem();
         assert_eq!(current_role(&conn), "student");
-        assert!(require_role(&conn, "student").is_ok());
         assert!(require_role(&conn, "teacher").is_err());
 
-        put_setting(
-            &conn,
-            "studylens_account",
-            &serde_json::json!({"username": "ycj", "role": "teacher"}),
-        )
-        .unwrap();
-        assert_eq!(current_role(&conn), "teacher");
+        create_session(&conn, "ycj", ROLE_ADMIN, None, 1).unwrap();
         assert!(require_role(&conn, "teacher").is_ok());
+        assert!(require_role(&conn, "admin").is_ok());
+        assert!(crate::rbac::require_permission_conn(&conn, PRIV_GRANT).is_err());
 
+        // 工作台视图切换不授予也不剥夺账号权限
         set_role_binding(&conn, "ycj", "student").unwrap();
         assert_eq!(current_role(&conn), "student");
-        assert!(require_role(&conn, "teacher").is_err());
+        assert!(require_role(&conn, "teacher").is_ok());
         set_role_binding(&conn, "ycj", "teacher").unwrap();
-        assert_eq!(account_role(&conn).as_deref(), Some("teacher"));
+        assert_eq!(account_role(&conn).as_deref(), Some("ADMIN"));
+
+        create_session(&conn, "u", ROLE_SUPER_ADMIN, None, 1).unwrap();
+        assert!(crate::rbac::require_permission_conn(&conn, PRIV_GRANT).is_ok());
+
+        create_session(&conn, "guest", ROLE_USER, None, 1).unwrap();
+        assert!(require_role(&conn, "student").is_ok());
+        assert!(require_role(&conn, "teacher").is_err());
     }
 
     #[test]

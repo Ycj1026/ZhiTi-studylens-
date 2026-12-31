@@ -1,3 +1,7 @@
+use tauri::{AppHandle, State};
+
+use crate::db::AppState;
+
 use keyring::Entry;
 
 const SERVICE: &str = "com.studysi.zhiti";
@@ -8,7 +12,8 @@ fn entry() -> Result<Entry, String> {
 }
 
 #[tauri::command(async)]
-pub fn secret_ai_key_get() -> Result<Option<String>, String> {
+pub fn secret_ai_key_get(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    crate::rbac::require_permission(&app, &state, "system:secrets")?;
     match entry()?.get_password() {
         Ok(value) => Ok(Some(value)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -17,7 +22,8 @@ pub fn secret_ai_key_get() -> Result<Option<String>, String> {
 }
 
 #[tauri::command(async)]
-pub fn secret_ai_key_set(value: String) -> Result<(), String> {
+pub fn secret_ai_key_set(app: AppHandle, state: State<'_, AppState>, value: String) -> Result<(), String> {
+    crate::rbac::require_permission(&app, &state, "system:secrets")?;
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Err("API 密钥不能为空".to_string());
@@ -28,7 +34,8 @@ pub fn secret_ai_key_set(value: String) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-pub fn secret_ai_key_delete() -> Result<(), String> {
+pub fn secret_ai_key_delete(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    crate::rbac::require_permission(&app, &state, "system:secrets")?;
     match entry()?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(error) => Err(format!("删除已保存的密钥失败：{error}")),

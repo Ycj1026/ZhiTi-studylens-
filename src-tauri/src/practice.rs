@@ -150,7 +150,7 @@ pub fn practice_all(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<PracticeCardState>, String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "practice:read")?;
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
     let mut stmt = conn
@@ -170,7 +170,7 @@ pub fn practice_summary(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<PracticeSummary, String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "practice:read")?;
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
     let now = iso_from_secs(now_secs());
@@ -222,7 +222,7 @@ pub fn practice_review(
     mode: String,
     user_answer: String,
 ) -> Result<PracticeCardState, String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "practice:write")?;
     if !matches!(result.as_str(), "again" | "hard" | "good") {
         return Err("复习结果必须是 again / hard / good".to_string());
     }
@@ -315,7 +315,7 @@ pub fn practice_reset(
     state: tauri::State<'_, AppState>,
     question_id: Option<i64>,
 ) -> Result<(), String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "practice:reset")?;
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
     match question_id {
@@ -342,7 +342,7 @@ pub fn practice_logs(
     state: tauri::State<'_, AppState>,
     limit: Option<i64>,
 ) -> Result<Vec<PracticeLogItem>, String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "practice:read")?;
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
     let limit = limit.unwrap_or(50).clamp(1, 200);

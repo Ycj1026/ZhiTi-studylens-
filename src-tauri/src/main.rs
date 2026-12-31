@@ -6,6 +6,7 @@ mod media;
 mod migrate;
 mod paths;
 mod practice;
+mod rbac;
 mod secrets;
 mod source_files;
 mod storage_cmd;
@@ -72,6 +73,14 @@ fn main() {
             studylens::studylens_logout,
             studylens::role_current,
             studylens::role_switch,
+            studylens::auth_state,
+            studylens::auth_catalog,
+            studylens::auth_role_templates_get,
+            studylens::auth_role_templates_set,
+            studylens::auth_users_list,
+            studylens::auth_user_permissions_set,
+            studylens::auth_sessions_list,
+            studylens::auth_session_revoke,
             studylens::studylens_cloud_push,
             studylens::studylens_cloud_pull,
             practice::practice_all,

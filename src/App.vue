@@ -14,7 +14,7 @@ import { repository } from './services/repository'
 import { changeDataDir, getStorageState, migrateData } from './utils/storage'
 import { toast } from './composables/toast'
 import { practiceApi } from './practice/api'
-import { currentRole, loadStudyLensAccount } from './studylens/account'
+import { currentRole, hasPerm, loadStudyLensAccount, roleLabel } from './studylens/account'
 import { subjectName } from './utils/label'
 import { isTypingTarget } from './utils/dom'
 import logoUrl from './assets/logo.png'
@@ -37,17 +37,20 @@ function scheduleRefresh(): void {
   }, 300)
 }
 
-const allNavItems: { path: string; label: string; icon: typeof FilePlus2; teacherOnly?: boolean }[] = [
-  { path: '/papers', label: '试卷库', icon: FilePlus2, teacherOnly: true },
-  { path: '/library', label: '题库', icon: Library, teacherOnly: true },
-  { path: '/practice', label: '刷题', icon: GraduationCap }
+const allNavItems: { path: string; label: string; icon: typeof FilePlus2; permission: string }[] = [
+  { path: '/papers', label: '试卷库', icon: FilePlus2, permission: 'content:write' },
+  { path: '/library', label: '题库', icon: Library, permission: 'content:read' },
+  { path: '/practice', label: '刷题', icon: GraduationCap, permission: 'practice:read' }
 ]
 
-const navItems = computed(() => allNavItems.filter((item) => !item.teacherOnly || currentRole.value === 'teacher'))
+const navItems = computed(() =>
+  allNavItems.filter((item) => (currentRole.value === 'student' ? item.path === '/practice' : hasPerm(item.permission)))
+)
 
 function canAccess(path: string): boolean {
   const item = allNavItems.find((entry) => path === entry.path || path.startsWith(`${entry.path}/`))
-  return !!item && (!item.teacherOnly || currentRole.value === 'teacher')
+  if (!item) return false
+  return currentRole.value === 'student' ? item.path === '/practice' : hasPerm(item.permission)
 }
 
 const activePaper = computed(() => state.papers.find((paper) => paper.id === ui.activePaperId))
@@ -240,7 +243,9 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="nav-section-label">工作台 · {{ currentRole === 'teacher' ? '教师端' : '学生端' }}</div>
+      <div class="nav-section-label">
+        工作台 · {{ roleLabel() }} · {{ currentRole === 'teacher' ? '教师端' : '学生端' }}
+      </div>
       <nav>
         <button
           v-for="item in navItems"

@@ -5,47 +5,99 @@ import {
   logoutStudyLens,
   roleCurrent,
   roleSwitch,
-  type RoleState,
+  type AuthState,
   type StudyLensAccount,
-  type StudyLensRole
+  type WorkspaceRole
 } from './api'
+import {
+  canAccessAdminConsole,
+  hasPermission,
+  normalizeRole,
+  ROLE_BADGES,
+  ROLE_LABELS,
+  PRIV_GRANT,
+  PRIV_ROLE_TEMPLATE,
+  type StudyLensRole
+} from './permissions'
 
 /**
- * StudyLens 账号与角色状态（全局共享）：
- * 设置弹窗顶部展示当前账号与「学 / 师」角色，未登录时整个设置页要求先登录；
- * role 来自 StudyLens 账号库 users.enc 的 role 字段，工作台切换由 Rust 侧强校验。
+ * StudyLens 账号与分权状态（全局共享）：
+ * 权限来自账号库 users.enc 的角色模板 + 显式授权/拒绝，Rust 侧对每个命令强制校验；
+ * 工作台视图（student/teacher）只决定默认入口，不授予或剥夺任何权限。
  */
 
 export const ACCOUNT_SETTING_KEY = 'studylens_account'
 export const ROLE_CHANGED_EVENT = 'studylens:role-changed'
 
+export const authState = ref<AuthState>({
+  username: '',
+  role: 'USER',
+  permissions: null,
+  effective_permissions: [],
+  accessible_pages: [],
+  workspace: 'student',
+  is_logged_in: false,
+  session_expires_at: 0
+})
 export const studyLensAccount = ref<StudyLensAccount | null>(null)
 export const studyLensAccountLoaded = ref(false)
-export const currentRole = ref<StudyLensRole>('student')
-export const accountRole = ref<StudyLensRole>('student')
+export const currentRole = ref<WorkspaceRole>('student')
+export const accountRole = ref<StudyLensRole>('USER')
 
-function applyRoleState(state: RoleState): void {
-  currentRole.value = state.role
-  accountRole.value = state.account_role
-  if (studyLensAccount.value) {
-    studyLensAccount.value = { ...studyLensAccount.value, role: state.role }
+function applyAuthState(state: AuthState): void {
+  authState.value = state
+  currentRole.value = state.workspace
+  accountRole.value = normalizeRole(state.role)
+  if (state.is_logged_in) {
+    studyLensAccount.value = {
+      username: state.username,
+      role: accountRole.value,
+      logged_in_at: studyLensAccount.value?.logged_in_at ?? ''
+    }
+  } else {
+    studyLensAccount.value = null
   }
+}
+
+export function hasPerm(code: string): boolean {
+  return hasPermission(authState.value.effective_permissions, code)
+}
+
+export function isTeacherConsole(): boolean {
+  return canAccessAdminConsole(authState.value.effective_permissions)
+}
+
+export function canManagePermissions(): boolean {
+  return hasPerm(PRIV_GRANT) || hasPerm(PRIV_ROLE_TEMPLATE)
+}
+
+export function roleLabel(): string {
+  return ROLE_LABELS[accountRole.value]
+}
+
+export function roleBadge(): string {
+  return ROLE_BADGES[accountRole.value]
 }
 
 export async function loadStudyLensAccount(force = false): Promise<StudyLensAccount | null> {
   if (studyLensAccountLoaded.value && !force) return studyLensAccount.value
   try {
-    studyLensAccount.value = (await repository.getSetting<StudyLensAccount>(ACCOUNT_SETTING_KEY)) ?? null
     const state = await roleCurrent()
-    applyRoleState(state)
+    applyAuthState(state)
+    if (state.is_logged_in) {
+      const cached = await repository.getSetting<StudyLensAccount>(ACCOUNT_SETTING_KEY)
+      if (studyLensAccount.value) {
+        studyLensAccount.value.logged_in_at = cached?.logged_in_at ?? ''
+      }
+    }
   } catch {
     try {
       studyLensAccount.value = (await repository.getSetting<StudyLensAccount>(ACCOUNT_SETTING_KEY)) ?? null
     } catch {
       studyLensAccount.value = null
     }
-    currentRole.value = studyLensAccount.value?.role ?? 'student'
-    accountRole.value = currentRole.value
+    accountRole.value = normalizeRole(studyLensAccount.value?.role)
+    currentRole.value = 'student'
   }
   studyLensAccountLoaded.value = true
   return studyLensAccount.value
@@ -53,7 +105,9 @@ export async function loadStudyLensAccount(force = false): Promise<StudyLensAcco
 
 export async function loginStudyLensAccount(username: string, password: string): Promise<StudyLensAccount> {
   const result = await loginStudyLens(username, password)
-  await loadStudyLensAccount(true)
+  applyAuthState(result)
+  studyLensAccountLoaded.value = true
+  window.dispatchEvent(new CustomEvent(ROLE_CHANGED_EVENT, { detail: result }))
   return (
     studyLensAccount.value ?? {
       username: result.username,
@@ -63,17 +117,17 @@ export async function loginStudyLensAccount(username: string, password: string):
   )
 }
 
-export async function switchStudyLensRole(target: StudyLensRole): Promise<StudyLensRole> {
+export async function switchStudyLensRole(target: WorkspaceRole): Promise<WorkspaceRole> {
   const state = await roleSwitch(target)
-  applyRoleState(state)
+  applyAuthState(state)
   window.dispatchEvent(new CustomEvent(ROLE_CHANGED_EVENT, { detail: state }))
-  return state.role
+  return state.workspace
 }
 
 export async function logoutStudyLensAccount(): Promise<void> {
   await logoutStudyLens()
   await loadStudyLensAccount(true)
   currentRole.value = 'student'
-  accountRole.value = 'student'
+  accountRole.value = 'USER'
   window.dispatchEvent(new CustomEvent(ROLE_CHANGED_EVENT))
 }

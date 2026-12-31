@@ -99,7 +99,7 @@ fn question_from_row(row: &Row<'_>) -> rusqlite::Result<Question> {
 
 #[tauri::command(async)]
 pub fn papers_list(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<Paper>, String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:read")?;
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
     let mut stmt = conn
@@ -128,7 +128,7 @@ pub fn papers_list(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<Pap
 
 #[tauri::command(async)]
 pub fn paper_save(app: AppHandle, state: State<'_, AppState>, value: Value) -> Result<i64, String> {
-    db::require_teacher_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:write")?;
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
 
@@ -209,7 +209,7 @@ pub fn paper_save(app: AppHandle, state: State<'_, AppState>, value: Value) -> R
 
 #[tauri::command(async)]
 pub fn paper_remove(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    db::require_teacher_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:delete")?;
     {
         let mut guard = db::lock_mut(&state)?;
         let conn = db::connection_mut(&mut guard)?;
@@ -230,7 +230,7 @@ pub fn questions_list(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<QuestionSummary>, String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:read")?;
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
     let mut stmt = conn
@@ -250,7 +250,7 @@ pub fn question_get(
     state: State<'_, AppState>,
     id: i64,
 ) -> Result<Option<Question>, String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:read")?;
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
     let mut stmt = conn
@@ -277,7 +277,7 @@ pub fn question_save(
     state: State<'_, AppState>,
     value: Value,
 ) -> Result<i64, String> {
-    db::require_teacher_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:write")?;
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
     let tx = conn.transaction().map_err(error)?;
@@ -421,7 +421,7 @@ pub fn question_save(
 
 #[tauri::command(async)]
 pub fn question_remove(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    db::require_teacher_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:delete")?;
     {
         let mut guard = db::lock_mut(&state)?;
         let conn = db::connection_mut(&mut guard)?;
@@ -434,7 +434,7 @@ pub fn question_remove(app: AppHandle, state: State<'_, AppState>, id: i64) -> R
 
 #[tauri::command(async)]
 pub fn questions_clear(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    db::require_teacher_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:delete")?;
     {
         let mut guard = db::lock_mut(&state)?;
         let conn = db::connection_mut(&mut guard)?;
@@ -456,7 +456,7 @@ pub fn knowledge_list(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<KnowledgePoint>, String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:read")?;
     let guard = db::lock_mut(&state)?;
     let conn = db::connection_ref(&guard)?;
     let mut stmt = conn
@@ -481,7 +481,7 @@ pub fn knowledge_save(
     state: State<'_, AppState>,
     value: Value,
 ) -> Result<i64, String> {
-    db::require_teacher_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:write")?;
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
     let name = value
@@ -516,7 +516,7 @@ pub fn knowledge_save(
 
 #[tauri::command(async)]
 pub fn knowledge_remove(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    db::require_teacher_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:delete")?;
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
     conn.execute("DELETE FROM knowledge WHERE id = ?1", params![id])
@@ -526,7 +526,7 @@ pub fn knowledge_remove(app: AppHandle, state: State<'_, AppState>, id: i64) -> 
 
 #[tauri::command(async)]
 pub fn knowledge_clear(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    db::require_teacher_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:delete")?;
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
     conn.execute("DELETE FROM knowledge", []).map_err(error)?;
@@ -561,7 +561,7 @@ pub fn settings_set(
     key: String,
     value: Value,
 ) -> Result<(), String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "system:write")?;
     let mut guard = db::lock_mut(&state)?;
     let conn = db::connection_mut(&mut guard)?;
     let text = serde_json::to_string(&value).map_err(error)?;
@@ -577,7 +577,7 @@ pub fn settings_set(
 /// 清空题库数据（保留 AI 设置与知识点以外的一切），同时删除原始试卷与无引用图片。
 #[tauri::command(async)]
 pub fn library_clear(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    db::ensure_ready(&app, &state)?;
+    crate::rbac::require_permission(&app, &state, "content:delete")?;
     let paper_ids: Vec<i64> = {
         let mut guard = db::lock_mut(&state)?;
         let conn = db::connection_mut(&mut guard)?;

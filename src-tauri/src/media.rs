@@ -84,22 +84,24 @@ pub fn media_path(app: &AppHandle, key: &str) -> Result<PathBuf, String> {
 #[tauri::command(async)]
 pub fn media_put(
     app: AppHandle,
-    _state: State<'_, AppState>,
+    state: State<'_, AppState>,
     mime: String,
     data_base64: String,
 ) -> Result<String, String> {
     let bytes = STANDARD
         .decode(data_base64.as_bytes())
         .map_err(|e| format!("图片数据解码失败：{e}"))?;
+    crate::rbac::require_permission(&app, &state, "content:write")?;
     write_media(&media_dir(&app), &mime, &bytes)
 }
 
 #[tauri::command(async)]
 pub fn media_get(
     app: AppHandle,
-    _state: State<'_, AppState>,
+    state: State<'_, AppState>,
     key: String,
 ) -> Result<Response, String> {
+    crate::rbac::require_permission(&app, &state, "content:read")?;
     let path = media_path(&app, &key)?;
     let bytes = fs::read(&path).map_err(|e| format!("读取图片失败：{e}"))?;
     Ok(Response::new(bytes))
@@ -145,6 +147,7 @@ pub fn referenced_keys(state: &AppState) -> Result<HashSet<String>, String> {
 
 #[tauri::command(async)]
 pub fn media_gc(app: AppHandle, state: State<'_, AppState>) -> Result<GcReport, String> {
+    crate::rbac::require_permission(&app, &state, "content:write")?;
     gc(&app, &state)
 }
 
