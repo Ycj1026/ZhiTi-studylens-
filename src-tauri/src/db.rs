@@ -8,7 +8,7 @@ use tauri::AppHandle;
 
 use crate::paths;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -63,6 +63,32 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- 刷题模块的间隔重复计划与作答日志（删除题目时级联清理，不残留孤儿记录）
+CREATE TABLE IF NOT EXISTS practice_cards (
+    question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+    due_at TEXT NOT NULL,
+    interval_days INTEGER NOT NULL DEFAULT 0,
+    ease REAL NOT NULL DEFAULT 2.5,
+    repetitions INTEGER NOT NULL DEFAULT 0,
+    lapses INTEGER NOT NULL DEFAULT 0,
+    last_result TEXT NOT NULL DEFAULT '',
+    last_reviewed_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_practice_cards_due ON practice_cards(due_at);
+CREATE INDEX IF NOT EXISTS idx_practice_cards_result ON practice_cards(last_result);
+
+CREATE TABLE IF NOT EXISTS practice_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+    result TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'quiz',
+    user_answer TEXT NOT NULL DEFAULT '',
+    reviewed_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_practice_logs_reviewed ON practice_logs(reviewed_at);
 "#;
 
 #[derive(Default)]
@@ -205,12 +231,34 @@ mod tests {
 
         let tables: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('papers','questions','knowledge','settings','meta')",
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('papers','questions','knowledge','settings','meta','practice_cards','practice_logs')",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(tables, 5);
+        assert_eq!(tables, 7);
+    }
+
+    #[test]
+    fn upgrades_existing_v1_schema_with_practice_tables() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE papers (id INTEGER PRIMARY KEY AUTOINCREMENT);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        ensure_schema(&conn).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        conn.execute("INSERT INTO questions(id) VALUES (1)", []).unwrap();
+        conn.execute(
+            "INSERT INTO practice_cards (question_id, due_at) VALUES (1, '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
     }
 
     #[test]

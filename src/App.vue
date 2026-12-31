@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { listen } from '@tauri-apps/api/event'
-import { ArrowLeft, FilePlus2, Library, ListChecks, Search, Settings } from 'lucide-vue-next'
+import { ArrowLeft, FilePlus2, GraduationCap, Library, ListChecks, Search, Settings } from 'lucide-vue-next'
 import ToastHost from './components/ToastHost.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import ShortcutsDialog from './components/ShortcutsDialog.vue'
@@ -13,6 +13,7 @@ import { initStore, knowledgeNames, questionCountByPaper, PENDING_ANSWER_FLAG, r
 import { repository } from './services/repository'
 import { changeDataDir, getStorageState, migrateData } from './utils/storage'
 import { toast } from './composables/toast'
+import { practiceApi } from './practice/api'
 import { subjectName } from './utils/label'
 import { isTypingTarget } from './utils/dom'
 import logoUrl from './assets/logo.png'
@@ -22,6 +23,7 @@ const router = useRouter()
 const bootError = ref('')
 const bootStatus = ref('正在加载本地题库…')
 const onboardingOpen = ref(false)
+const dueCount = ref(0)
 let unlistenMcp: (() => void) | null = null
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -36,7 +38,8 @@ function scheduleRefresh(): void {
 
 const navItems: { path: string; label: string; icon: typeof FilePlus2 }[] = [
   { path: '/papers', label: '试卷库', icon: FilePlus2 },
-  { path: '/library', label: '题库', icon: Library }
+  { path: '/library', label: '题库', icon: Library },
+  { path: '/practice', label: '刷题', icon: GraduationCap }
 ]
 
 const activePaper = computed(() => state.papers.find((paper) => paper.id === ui.activePaperId))
@@ -55,6 +58,12 @@ const topbar = computed<{ title: string; subtitle: string }>(() => {
     return {
       title: '题库',
       subtitle: `共 ${state.questions.length} 道题 · 来自 ${state.papers.length} 份试卷 · 覆盖 ${knowledgeNames.value.size} 个知识点`
+    }
+  }
+  if (path === '/practice') {
+    return {
+      title: '刷题 · 主动回忆',
+      subtitle: `待复习 ${dueCount.value} 题 · 共 ${state.questions.length} 道题可练 · 空格揭开 / 1-3 评分`
     }
   }
   return { title: '试卷库', subtitle: `共 ${state.papers.length} 份试卷 · 导入试卷后即可开始切割` }
@@ -93,7 +102,16 @@ function toggleSelectMode(): void {
 function badgeFor(path: string): number | string | null {
   if (path === '/library') return state.questions.length || null
   if (path === '/papers') return state.papers.length || null
+  if (path === '/practice') return dueCount.value || null
   return null
+}
+
+async function refreshDueCount(): Promise<void> {
+  try {
+    dueCount.value = (await practiceApi.summary()).due_count
+  } catch {
+    dueCount.value = 0
+  }
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -135,7 +153,10 @@ onMounted(async () => {
       if (payload.tool === 'export_set_draft') {
         ui.agentDraftVersion++
         toast('Agent 组卷草稿已送达，请在「题库 → 组卷导出 → Agent 组卷」查看', 'success', 6000)
-      } else scheduleRefresh()
+      } else {
+        scheduleRefresh()
+        void refreshDueCount()
+      }
     })
   } catch {
     unlistenMcp = null
@@ -165,6 +186,7 @@ onMounted(async () => {
       toast('答案区域信息已丢失（页面刷新或数据重置），请回到「题目切割」重新框选', 'warning', 6000)
     }
     if (route.path === '/') void router.replace('/papers')
+    void refreshDueCount()
   } catch (error) {
     bootError.value = (error as Error).message || '数据库初始化失败'
     toast('本地数据库初始化失败：' + bootError.value, 'error')

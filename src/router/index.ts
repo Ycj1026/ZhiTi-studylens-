@@ -8,6 +8,7 @@ export const router = createRouter({
     { path: '/papers', name: 'papers', component: () => import('../views/PapersView.vue') },
     { path: '/papers/:paperId/cut', name: 'cut', component: () => import('../views/CutView.vue') },
     { path: '/library', name: 'library', component: () => import('../views/BankView.vue') },
+    { path: '/practice', name: 'practice', component: () => import('../views/PracticeView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/papers' }
   ]
 })

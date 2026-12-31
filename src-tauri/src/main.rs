@@ -5,6 +5,7 @@ mod mcp;
 mod media;
 mod migrate;
 mod paths;
+mod practice;
 mod secrets;
 mod source_files;
 mod storage_cmd;
@@ -70,7 +71,12 @@ fn main() {
             studylens::studylens_login,
             studylens::studylens_logout,
             studylens::studylens_cloud_push,
-            studylens::studylens_cloud_pull
+            studylens::studylens_cloud_pull,
+            practice::practice_all,
+            practice::practice_summary,
+            practice::practice_review,
+            practice::practice_reset,
+            practice::practice_logs
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -31,6 +31,7 @@ function go(path: string): void {
 const actions: PaletteItem[] = [
   { id: 'nav-papers', label: '试卷库', hint: '导入与管理', group: '导航', run: () => go('/papers') },
   { id: 'nav-library', label: '题库', hint: '搜索与校对', group: '导航', run: () => go('/library') },
+  { id: 'nav-practice', label: '刷题', hint: '主动回忆与记忆曲线', group: '导航', run: () => go('/practice') },
   {
     id: 'nav-export',
     label: '题目导出',
