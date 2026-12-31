@@ -286,6 +286,7 @@ async function grade(result: ReviewResult): Promise<void> {
     }
     sessionIndex.value += 1
     await refresh()
+    window.dispatchEvent(new CustomEvent('studylens:practice-changed'))
     toast(`${RESULT_LABELS[result]} · ${reviewHint(result)}`, 'success', 2200)
   } catch (error) {
     toast(errorText(error, '保存复习结果失败'), 'error')
@@ -555,11 +556,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           <button class="btn btn-sm btn-ghost" :disabled="allRevealed" @click="revealAll">
             全部揭开 <span class="kbd">E</span>
           </button>
-          <button
-            class="btn btn-sm btn-ghost"
-            :disabled="allRevealed === false && openBlanks.size === 0"
-            @click="coverAll"
-          >
+          <button class="btn btn-sm btn-ghost" :disabled="revealCount === 0 && openBlanks.size === 0" @click="coverAll">
             <EyeOff :size="14" /> 盖回
           </button>
           <div class="toolbar-spacer" />

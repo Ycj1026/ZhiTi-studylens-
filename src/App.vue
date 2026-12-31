@@ -148,6 +148,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('studylens:practice-changed', refreshDueCount)
   try {
     unlistenMcp = await listen<{ tool: string }>('mcp:changed', ({ payload }) => {
       if (payload.tool === 'export_set_draft') {
@@ -195,6 +196,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('studylens:practice-changed', refreshDueCount)
   unlistenMcp?.()
   unlistenMcp = null
   if (refreshTimer) clearTimeout(refreshTimer)
