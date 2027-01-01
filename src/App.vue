@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { listen } from '@tauri-apps/api/event'
-import { ArrowLeft, FilePlus2, GraduationCap, Library, ListChecks, Search, Settings } from 'lucide-vue-next'
+import { ArrowLeft, FilePlus2, GraduationCap, Headphones, Library, ListChecks, Search, Settings } from 'lucide-vue-next'
 import ToastHost from './components/ToastHost.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import ShortcutsDialog from './components/ShortcutsDialog.vue'
@@ -40,7 +40,8 @@ function scheduleRefresh(): void {
 const allNavItems: { path: string; label: string; icon: typeof FilePlus2; permission: string }[] = [
   { path: '/papers', label: '试卷库', icon: FilePlus2, permission: 'content:write' },
   { path: '/library', label: '题库', icon: Library, permission: 'content:read' },
-  { path: '/practice', label: '刷题', icon: GraduationCap, permission: 'practice:read' }
+  { path: '/practice', label: '刷题', icon: GraduationCap, permission: 'practice:read' },
+  { path: '/listening', label: '听力工作台', icon: Headphones, permission: 'page:listening' }
 ]
 
 const navItems = computed(() =>
@@ -69,6 +70,12 @@ const topbar = computed<{ title: string; subtitle: string }>(() => {
     return {
       title: '题库',
       subtitle: `共 ${state.questions.length} 道题 · 来自 ${state.papers.length} 份试卷 · 覆盖 ${knowledgeNames.value.size} 个知识点`
+    }
+  }
+  if (path === '/listening') {
+    return {
+      title: 'AI 听力工作台',
+      subtitle: '教师专用 · 多平台 TTS 路由合成 · 逐句跟读与 A-B 循环'
     }
   }
   if (path === '/practice') {

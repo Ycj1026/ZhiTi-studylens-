@@ -63,6 +63,7 @@ export const PERMISSION_CODES: string[] = [
   'permissions:read',
   'page:library',
   'page:papers',
+  'page:listening',
   'page:practice',
   'page:cards',
   'page:classroom',
