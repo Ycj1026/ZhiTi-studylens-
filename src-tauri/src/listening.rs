@@ -100,7 +100,8 @@ pub fn listening_http_request(
         .ok_or_else(|| format!("该地址不在听力工作台允许的平台列表内：{}", payload.url))?;
     let mut headers = HeaderMap::new();
     for (name, value) in &payload.headers {
-        let key = HeaderName::from_bytes(name.as_bytes()).map_err(|_| format!("非法请求头：{name}"))?;
+        let key =
+            HeaderName::from_bytes(name.as_bytes()).map_err(|_| format!("非法请求头：{name}"))?;
         let val = HeaderValue::from_str(value).map_err(|_| format!("非法请求头取值：{name}"))?;
         headers.insert(key, val);
     }
@@ -109,7 +110,9 @@ pub fn listening_http_request(
     if let Some(body) = &payload.body {
         request = request.body(body.clone());
     }
-    let response = request.send().map_err(|err| format!("请求 {host} 失败：{err}"))?;
+    let response = request
+        .send()
+        .map_err(|err| format!("请求 {host} 失败：{err}"))?;
     let status = response.status().as_u16();
     let content_type = response
         .headers()
@@ -180,7 +183,10 @@ mod tests {
     fn allows_whitelisted_platforms_only() {
         assert!(allowed_host("https://api.elevenlabs.io/v1/text-to-speech/x").is_some());
         assert!(allowed_host("https://texttospeech.googleapis.com/v1/text:synthesize").is_some());
-        assert!(allowed_host("https://eastasia.tts.speech.microsoft.com/cognitiveservices/v1").is_some());
+        assert!(
+            allowed_host("https://eastasia.tts.speech.microsoft.com/cognitiveservices/v1")
+                .is_some()
+        );
         assert!(allowed_host("https://api.cartesia.ai/tts/bytes").is_some());
         assert!(allowed_host("https://api.sws.speechify.com/v1/audio/speech").is_some());
         assert!(allowed_host("http://127.0.0.1:9880/tts").is_some());
