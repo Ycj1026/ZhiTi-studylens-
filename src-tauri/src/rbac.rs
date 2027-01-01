@@ -67,6 +67,7 @@ pub const PERMISSION_CODES: &[&str] = &[
     "permissions:read",
     "page:library",
     "page:papers",
+    "page:listening",
     "page:practice",
     "page:cards",
     "page:classroom",
@@ -109,6 +110,7 @@ pub const PERMISSION_READ_DEPENDENCIES: &[(&str, &[&str])] = &[
 pub const PAGE_IDS: &[&str] = &[
     "library",
     "papers",
+    "listening",
     "practice",
     "cards",
     "classroom",
@@ -142,6 +144,7 @@ const TEACHER_EXTRA: &[&str] = &[
     "classroom:write",
     "classroom:delete",
     "page:papers",
+    "page:listening",
     "page:classroom",
 ];
 
@@ -809,6 +812,9 @@ mod tests {
         assert!(has_permission(&user, "practice:write"));
         assert!(!has_permission(&user, "content:write"));
         assert!(has_permission(&teacher, "content:write"));
+        // AI 听力工作台仅教师端模板持有（page:listening）
+        assert!(has_permission(&teacher, "page:listening"));
+        assert!(!has_permission(&user, "page:listening"));
         assert!(!has_permission(&teacher, "users:read"));
         assert!(has_permission(&admin, "users:read"));
         assert!(!has_permission(&admin, PRIV_GRANT));

@@ -13,6 +13,7 @@ export const router = createRouter({
     { path: '/papers/:paperId/cut', name: 'cut', component: () => import('../views/CutView.vue') },
     { path: '/library', name: 'library', component: () => import('../views/BankView.vue') },
     { path: '/practice', name: 'practice', component: () => import('../views/PracticeView.vue') },
+    { path: '/listening', name: 'listening', component: () => import('../views/ListeningView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/practice' }
   ]
 })
@@ -27,6 +28,10 @@ router.beforeEach((to) => {
   }
   if (to.path === '/library' && !hasPerm('content:read')) {
     return '/practice'
+  }
+  // AI 听力工作台：仅教师工作台 + page:listening 权限
+  if (to.path.startsWith('/listening') && (currentRole.value !== 'teacher' || !hasPerm('page:listening'))) {
+    return currentRole.value === 'teacher' ? '/papers' : '/practice'
   }
   return true
 })

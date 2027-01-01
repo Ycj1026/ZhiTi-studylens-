@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod db;
+mod listening;
 mod mcp;
 mod media;
 mod migrate;
@@ -87,7 +88,10 @@ fn main() {
             practice::practice_summary,
             practice::practice_review,
             practice::practice_reset,
-            practice::practice_logs
+            practice::practice_logs,
+            listening::listening_http_request,
+            listening::listening_keys_get,
+            listening::listening_keys_set
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
